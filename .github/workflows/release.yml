@@ -1,0 +1,90 @@
+name: Release
+
+# Manual only (workflow_dispatch). Builds the plugin bundle and creates a DRAFT GitHub
+# Release; reviewing and publishing it is the Operator's action. See
+# docs/runbooks/release-and-rollback.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer without the leading v (must match plugins/obsidian-ignis-rest-api/package.json)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  draft-release:
+    name: Build and draft release
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate release version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version '$VERSION' is not SemVer (expected X.Y.Z[-prerelease])"
+            exit 1
+          fi
+          PKG="plugins/obsidian-ignis-rest-api/package.json"
+          MANIFEST="plugins/obsidian-ignis-rest-api/server-plugin/obsidian/manifest.json"
+          if [ ! -f "$PKG" ] || [ ! -f "$MANIFEST" ]; then
+            echo "::error::plugin fork files missing ($PKG or $MANIFEST)"
+            exit 1
+          fi
+          PKG_VERSION="$(node -p "require('./$PKG').version")"
+          MANIFEST_VERSION="$(node -p "require('./$MANIFEST').version")"
+          if [ "$PKG_VERSION" != "$VERSION" ] || [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "::error::version input '$VERSION' != package.json '$PKG_VERSION' / manifest.json '$MANIFEST_VERSION'"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::tag v$VERSION already exists"
+            exit 1
+          fi
+
+      - name: Run release gates
+        run: |
+          node scripts/ci/upstream-tests.mjs
+          node scripts/ci/fork-tests.mjs
+          node scripts/ci/syntax-check.mjs
+          node scripts/ci/companion-dist.mjs
+          node scripts/ci/secret-scan.mjs
+          node scripts/ci/hardcode-scan.mjs
+          node scripts/ci/acceptance-records.mjs --require-report --require-pass
+
+      - name: Build plugin bundle
+        run: |
+          cd plugins/obsidian-ignis-rest-api
+          npm run build
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ZIP="plugins/obsidian-ignis-rest-api/release/obsidian-ignis-rest-api-v${VERSION}.zip"
+          SUMS="plugins/obsidian-ignis-rest-api/release/SHA256SUMS"
+          test -f "$ZIP"
+          test -f "$SUMS"
+          gh release create "v${VERSION}" "$ZIP" "$SUMS" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "v${VERSION}" \
+            --generate-notes
+          echo "Draft release v${VERSION} created; review and publish it in the GitHub UI (Operator action)."
