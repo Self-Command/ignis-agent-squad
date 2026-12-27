@@ -3,8 +3,8 @@
 // checks verify the online behaviour when the companion bridge answers, and
 // otherwise verify the explicit 50301 BRIDGE_OFFLINE contract and stay BLOCKED.
 import assert from 'node:assert/strict';
-import { loadRuntimeConfig } from '../config.mjs';
-import { WORKSPACE, createCtx } from './harness.mjs';
+import { WORKSPACE } from './harness.mjs';
+import { o10E, o10Q, o10R, o12X, o13Q, o13R, o13X } from './bridge-online-cells.mjs';
 
 export const cells = [
   'O15-R', 'O15-Q', 'O15-D', 'O15-E',
@@ -136,122 +136,10 @@ export async function run(ctx, state = {}) {
     };
   });
 
-  // ---------- O13-R ----------
-  await ctx.cell('O13-R', async () => {
-    const ext = await ctx.rest('GET', '/extensions');
-    ctx.assertOk(ext, 'extension.list');
-    assert.ok(Array.isArray(ext.json.extensions), `extensions=${JSON.stringify(ext.json).slice(0, 200)}`);
-    const root = await ctx.rest('GET', '/');
-    ctx.assertOk(root, 'authenticated root status');
-    assert.ok(Array.isArray(root.json.apiExtensions), `apiExtensions=${JSON.stringify(root.json.apiExtensions)}`);
-    const plugins = await ctx.rest('GET', '/plugins');
-    if (isOffline(plugins)) {
-      assert.equal(ext.json.extensions.length, 0, 'extensions must be empty while the companion is offline');
-      assert.equal(root.json.apiExtensions.length, 0, 'apiExtensions must be empty while the companion is offline');
-      return {
-        result: 'BLOCKED',
-        evidence: `GET /extensions → {extensions:[]}（req=${ext.requestId}）、已鉴权 GET / → apiExtensions=[]；qa-test-ext 由 companion 在线注册，GET /plugins → 503/50301（req=${plugins.requestId}）；需在线浏览器标签页`,
-      };
-    }
-    ctx.assertOk(plugins, 'plugin.list');
-    const entry = ext.json.extensions.find((e) => e.id === 'qa-test-ext');
-    assert.ok(entry, `GET /extensions 未含 qa-test-ext：${JSON.stringify(ext.json.extensions).slice(0, 240)}`);
-    assert.equal(entry.name, 'QA Test Extension');
-    assert.equal(entry.vaultId, ctx.config.qaVault);
-    assert.ok(
-      Array.isArray(entry.routes) && entry.routes.some((r) => r.path === '/qa-test-ext/echo' && String(r.method).toLowerCase() === 'get'),
-      `routes=${JSON.stringify(entry.routes)}`,
-    );
-    assert.deepEqual([...entry.mcpTools].sort(), ['ext_qa_echo', 'ext_qa_mutate']);
-    assert.ok(root.json.apiExtensions.some((e) => e.id === 'qa-test-ext'), `apiExtensions=${JSON.stringify(root.json.apiExtensions).slice(0, 240)}`);
-    const plugin = plugins.json.items.find((p) => p.id === 'qa-test-ext');
-    assert.ok(plugin && plugin.enabled === true && plugin.hasApi === true, `GET /plugins qa-test-ext=${JSON.stringify(plugin)}`);
-    return {
-      evidence: `GET /extensions → qa-test-ext（routes=/qa-test-ext/echo，mcpTools=ext_qa_echo,ext_qa_mutate，req=${ext.requestId}）；已鉴权 GET / apiExtensions 含 qa-test-ext；GET /plugins → qa-test-ext enabled=true hasApi=true（req=${plugins.requestId}）`,
-    };
-  });
-
-  // ---------- O13-Q ----------
-  await ctx.cell('O13-Q', async () => {
-    const listed = await ctx.client.listTools();
-    const names = listed.map((t) => t.name);
-    const cap = await ctx.rest('GET', '/capabilities');
-    ctx.assertOk(cap, 'capability.list');
-    const ext = await ctx.rest('GET', '/extensions');
-    ctx.assertOk(ext, 'extension.list');
-    const plugins = await ctx.rest('GET', '/plugins');
-    if (isOffline(plugins)) {
-      assert.equal(listed.length, 79, `tools/list count=${listed.length}`);
-      assert.ok(names.includes('vault_list') && names.includes('capabilities_list'));
-      assert.equal(names.some((n) => /^ext_/.test(n)), false, 'no extension tools while the companion is offline');
-      assert.equal(ext.json.extensions.length, 0);
-      return {
-        result: 'BLOCKED',
-        evidence: `MCP tools/list → 79 个内置工具（含 vault_list/capabilities_list，无 ext_* — 离线扩展未注册，req=${plugins.requestId}）；扩展工具合并需在线浏览器标签页`,
-      };
-    }
-    ctx.assertOk(plugins, 'plugin.list');
-    for (const tool of ['ext_qa_echo', 'ext_qa_mutate']) {
-      assert.ok(names.includes(tool), `tools/list 缺扩展工具 ${tool}（共 ${listed.length}）`);
-    }
-    assert.equal(listed.length, 81, `tools/list count=${listed.length}（应为 79 内置 + 2 扩展）`);
-    const reg = ext.json.extensions.find((e) => e.id === 'qa-test-ext');
-    assert.ok(reg, `extension.list 未含 qa-test-ext：${JSON.stringify(ext.json.extensions).slice(0, 200)}`);
-    const mcpCap = await ctx.mcp('capabilities_list', {});
-    assert.equal(mcpCap.isError, false);
-    assert.ok(Array.isArray(mcpCap.body.extensions) && mcpCap.body.extensions.some((e) => e.id === 'qa-test-ext'), 'MCP capabilities_list.extensions 含 qa-test-ext');
-    return {
-      evidence: `MCP tools/list → ${listed.length} 个（79 内置 + 2 扩展 ext_qa_echo/ext_qa_mutate）；extension.list 含 qa-test-ext（req=${ext.requestId}）；MCP capabilities_list.extensions 含 qa-test-ext（req=${cap.requestId}）`,
-    };
-  });
-
-  // ---------- O13-X ----------
-  await ctx.cell('O13-X', async () => {
-    const unreg = await ctx.rest('GET', '/ext/qa-not-registered');
-    ctx.assertError(unreg, 404, 40400, 'unregistered extension route');
-    const unreg2 = await ctx.rest('POST', '/extensions/does-not-exist', { body: {} });
-    ctx.assertError(unreg2, 404, 40400, 'unregistered route under extensions prefix');
-    const cap = await ctx.rest('GET', '/capabilities');
-    ctx.assertOk(cap, 'capability.list');
-    const surface = cap.json.coreOps.map((o) => `${o.op} ${o.mcp || ''} ${o.rest ? o.rest.path : ''}`).join(' ');
-    assert.equal(/eval|\bexec\b|\bproxy\b/i.test(surface), false, 'no eval/exec/proxy on API surface');
-    const plugins = await ctx.rest('GET', '/plugins');
-    if (isOffline(plugins)) {
-      const dv = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM ""' } });
-      assert.equal(dv.status, 503, `dataview.query status=${dv.status}`);
-      const code = dv.json && dv.json.errorCode;
-      assert.ok([50301, 50303, 50304].includes(code), `dataview.errorCode=${code}`);
-      return {
-        result: 'BLOCKED',
-        evidence: `未注册扩展路径 → 404/40400（req=${unreg.requestId}）；API 表面无 eval/exec/proxy；离线 dataview.query → 503/${code}（req=${dv.requestId}）；扩展路由/MCP 工具与 Dataview 成功调用需在线浏览器标签页（GET /plugins → 503/50301，req=${plugins.requestId}）`,
-      };
-    }
-    ctx.assertOk(plugins, 'plugin.list');
-    const echo = await ctx.rest('GET', '/qa-test-ext/echo?msg=hello-env');
-    ctx.assertOk(echo, 'extension.route GET echo');
-    assert.equal(echo.json.ok, true);
-    assert.equal(echo.json.extension, 'qa-test-ext');
-    assert.equal(echo.json.method, 'GET');
-    assert.equal(echo.json.echo, 'hello-env');
-    assert.equal(echo.json.vault, ctx.config.qaVault);
-    const mcpEcho = await ctx.mcp('ext_qa_echo', { text: 'hello-mcp' });
-    assert.equal(mcpEcho.isError, false);
-    assert.equal(mcpEcho.body.ok, true);
-    assert.equal(mcpEcho.body.extension, 'qa-test-ext');
-    assert.equal(mcpEcho.body.echo, 'hello-mcp');
-    const mcpMutate = await ctx.mcp('ext_qa_mutate', { value: 'hello-mutate' });
-    assert.equal(mcpMutate.isError, false);
-    assert.equal(mcpMutate.body.accepted, 'hello-mutate');
-    const dv = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM ""', format: 'json' } });
-    ctx.assertOk(dv, 'dataview.query via O13-X');
-    assert.ok(
-      typeof dv.json.rowCount === 'number' || Array.isArray(dv.json.values) || Array.isArray(dv.json.rows),
-      `dataview response: ${JSON.stringify(dv.json).slice(0, 160)}`,
-    );
-    return {
-      evidence: `扩展路由 GET /qa-test-ext/echo?msg=hello-env → 200 echo=hello-env（req=${echo.requestId}）；MCP ext_qa_echo → echo=hello-mcp、ext_qa_mutate → accepted（非只读实例）；Dataview query → 200 rowCount=${dv.json.rowCount}（req=${dv.requestId}）；未注册路径 404/40400、API 表面无 eval/exec/proxy`,
-    };
-  });
+  // ---------- O13-R / O13-Q / O13-X ----------
+  await ctx.cell('O13-R', () => o13R(ctx));
+  await ctx.cell('O13-Q', () => o13Q(ctx));
+  await ctx.cell('O13-X', () => o13X(ctx));
 
   // ---------- O13-E ----------
   await ctx.cell('O13-E', async () => {
@@ -289,78 +177,10 @@ export async function run(ctx, state = {}) {
     };
   });
 
-  // ---------- O10-R ----------
-  await ctx.cell('O10-R', async () => {
-    const res = await ctx.rest('GET', '/dataview');
-    if (res.status === 200) {
-      assert.equal(res.json.installed, true, `installed=${res.json.installed}`);
-      assert.equal(res.json.enabled, true, `enabled=${res.json.enabled}`);
-      assert.equal(res.json.hasApi, true, `hasApi=${res.json.hasApi}`);
-      const cap = await ctx.rest('GET', '/capabilities');
-      ctx.assertOk(cap, 'capability.list');
-      const adapter = cap.json.adapters.find((a) => a.id === 'dataview');
-      assert.ok(adapter && adapter.available === true, `capabilities adapters[dataview]=${JSON.stringify(adapter)}`);
-      return {
-        evidence: `GET /dataview → 200 installed=true enabled=true hasApi=true version=${res.json.version || 'n/a'}（req=${res.requestId}）；capabilities adapters[dataview].available=true（req=${cap.requestId}）`,
-      };
-    }
-    const code = res.status === 503 ? res.json && res.json.errorCode : null;
-    if ([50301, 50303, 50304].includes(code)) {
-      const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
-      return { result: 'BLOCKED', evidence: `GET /dataview → 503/${code} ${why}（req=${res.requestId}）；启用时 hasApi=true 分支需在线浏览器标签页` };
-    }
-    ctx.assertOk(res, 'dataview.detect');
-    throw new Error(`unexpected /dataview response: ${res.status} ${JSON.stringify(res.json)}`);
-  });
-
-  // ---------- O10-Q ----------
-  await ctx.cell('O10-Q', async () => {
-    const res = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM ""' } });
-    const code = res.status === 503 ? res.json && res.json.errorCode : null;
-    if ([50301, 50303, 50304].includes(code)) {
-      const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
-      return { result: 'BLOCKED', evidence: `POST /dataview/query → 503/${code} ${why}（req=${res.requestId}）；LIST/TABLE 结果验证需在线浏览器标签页` };
-    }
-    ctx.assertOk(res, 'dataview.query LIST');
-    assert.ok(
-      typeof res.json.rowCount === 'number' || Array.isArray(res.json.values) || Array.isArray(res.json.rows),
-      `LIST response: ${JSON.stringify(res.json).slice(0, 160)}`,
-    );
-    const listCount = res.json.rowCount;
-    const table = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name FROM ""', format: 'json' } });
-    ctx.assertOk(table, 'dataview.query TABLE');
-    assert.ok(Array.isArray(table.json.rows) || Array.isArray(table.json.values), `TABLE response: ${JSON.stringify(table.json).slice(0, 160)}`);
-    assert.equal(table.json.rowCount, listCount, `TABLE rowCount=${table.json.rowCount} vs LIST rowCount=${listCount}`);
-    const empty = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM "NoSuchFolder-ignis-qa"', format: 'json' } });
-    ctx.assertOk(empty, 'dataview.query empty set');
-    assert.equal(empty.json.rowCount, 0, `empty query rowCount=${empty.json.rowCount}: ${JSON.stringify(empty.json).slice(0, 160)}`);
-    return {
-      evidence: `LIST FROM "" → 200 rowCount=${listCount}（req=${res.requestId}）；TABLE file.name FROM "" → 200 rowCount=${table.json.rowCount}（req=${table.requestId}）；无匹配 LIST → 200 rowCount=0 空集非错误（req=${empty.requestId}）`,
-    };
-  });
-
-  // ---------- O10-E ----------
-  await ctx.cell('O10-E', async () => {
-    const res = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name FROM ""', format: 'json' } });
-    const code = res.status === 503 ? res.json && res.json.errorCode : null;
-    if ([50301, 50303, 50304].includes(code)) {
-      const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
-      return { result: 'BLOCKED', evidence: `POST /dataview/query（format=json）→ 503/${code} ${why}（req=${res.requestId}）；JSON/table 输出与 Obsidian 抽样一致需在线浏览器标签页` };
-    }
-    ctx.assertOk(res, 'dataview.query format=json');
-    assert.equal(res.json.format, 'json');
-    assert.ok(Array.isArray(res.json.headers) && res.json.headers.length >= 1, `headers=${JSON.stringify(res.json.headers)}`);
-    assert.ok(Array.isArray(res.json.rows), `rows missing: ${JSON.stringify(res.json).slice(0, 160)}`);
-    assert.equal(res.json.rows.length, res.json.rowCount, `rows=${res.json.rows.length} rowCount=${res.json.rowCount}`);
-    const mk = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name FROM ""', format: 'table' } });
-    ctx.assertOk(mk, 'dataview.query format=table');
-    assert.equal(mk.json.format, 'table');
-    assert.equal(mk.json.rowCount, res.json.rowCount, 'table rowCount matches json rowCount');
-    assert.match(String(mk.json.content), /\|/, 'markdown table contains pipe');
-    return {
-      evidence: `TABLE file.name FROM "" format=json → 200 headers=${JSON.stringify(res.json.headers)} rows=${res.json.rows.length} rowCount=${res.json.rowCount}（req=${res.requestId}）；format=table → 200 rowCount=${mk.json.rowCount}（req=${mk.requestId}）`,
-    };
-  });
+  // ---------- O10-R / O10-Q / O10-E ----------
+  await ctx.cell('O10-R', () => o10R(ctx));
+  await ctx.cell('O10-Q', () => o10Q(ctx));
+  await ctx.cell('O10-E', () => o10E(ctx));
 
   // ---------- O12-R ----------
   await ctx.cell('O12-R', async () => {
@@ -379,81 +199,7 @@ export async function run(ctx, state = {}) {
   });
 
   // ---------- O12-X ----------
-  await ctx.cell('O12-X', async () => {
-    // 1) Main QA instance keeps the default empty commandAllowlist (fail-closed):
-    //    the allowlist gate rejects before bridge lookup, so 403/40304 works offline.
-    const denied = await ctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
-    ctx.assertError(denied, 403, 40304, 'command not in allowlist');
-    assert.equal(denied.json.details && denied.json.details.commandId, 'editor:toggle-bold');
-    const denied2 = await ctx.rest('POST', '/commands/command-palette:open/', { body: {} });
-    ctx.assertError(denied2, 403, 40304, 'command not in allowlist (command-palette:open)');
-    const env = state.env || process.env;
-
-    // 2) ro variant (8081): readOnly gate → 403/40301 (checked before bridge; no tab needed).
-    let roNote = '未配置 IGNIS_QA_VARIANT_RO_ENV_FILE';
-    let roOk = false;
-    const roFile = (env.IGNIS_QA_VARIANT_RO_ENV_FILE || '').trim();
-    if (roFile) {
-      const loaded = loadRuntimeConfig({ IGNIS_QA_ENV_FILE: roFile });
-      if (loaded.ok) {
-        const rctx = createCtx({ config: loaded.config });
-        try {
-          const roRes = await rctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
-          rctx.assertError(roRes, 403, 40301, 'ro variant command.execute');
-          roOk = true;
-          roNote = `ro 变体（8081）POST /commands/editor:toggle-bold/ → 403/40301（req=${roRes.requestId}）`;
-        } finally {
-          await rctx.close();
-        }
-      } else {
-        roNote = `ro 变体 env 无效：${[...loaded.missing, ...loaded.errors].join('; ')}`;
-      }
-    }
-
-    // 3) policy variant (8082): allowlisted execution + awaitingUserInteraction need its browser tab.
-    let policyNote = '未配置 IGNIS_QA_VARIANT_POLICY_ENV_FILE';
-    let policyOk = false;
-    const pFile = (env.IGNIS_QA_VARIANT_POLICY_ENV_FILE || '').trim();
-    if (pFile) {
-      const loaded = loadRuntimeConfig({ IGNIS_QA_ENV_FILE: pFile });
-      if (loaded.ok) {
-        const pctx = createCtx({ config: loaded.config });
-        try {
-          const cmdList = await pctx.rest('GET', '/commands/');
-          if (cmdList.status === 503 && cmdList.json && cmdList.json.errorCode === 50301) {
-            policyNote = `policy 变体 bridge 离线（GET /commands/ → 503/50301，req=${cmdList.requestId}）`;
-          } else {
-            pctx.assertOk(cmdList, 'policy GET /commands/');
-            const exec = await pctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
-            pctx.assertStatus(exec, 204, 'policy allowlisted editor:toggle-bold');
-            const hdrFalse = String(exec.headers['x-awaiting-user-interaction'] ?? '');
-            assert.equal(hdrFalse, 'false', `policy editor:toggle-bold X-Awaiting-User-Interaction=${JSON.stringify(hdrFalse)}`);
-            const popup = await pctx.rest('POST', '/commands/command-palette:open/', { body: {} });
-            pctx.assertStatus(popup, 204, 'policy allowlisted command-palette:open');
-            const hdrTrue = String(popup.headers['x-awaiting-user-interaction'] ?? '');
-            assert.equal(hdrTrue, 'true', `policy command-palette:open X-Awaiting-User-Interaction=${JSON.stringify(hdrTrue)}`);
-            const outside = await pctx.rest('POST', '/commands/app:open-settings/', { body: {} });
-            pctx.assertError(outside, 403, 40304, 'policy command not in allowlist');
-            const mcp = await pctx.mcp('command_execute', { commandId: 'command-palette:open' });
-            assert.equal(mcp.isError, false, `MCP command_execute isError: ${JSON.stringify(mcp.body).slice(0, 160)}`);
-            assert.equal(mcp.body.awaitingUserInteraction, true, `MCP command_execute awaitingUserInteraction=${JSON.stringify(mcp.body).slice(0, 160)}`);
-            policyOk = true;
-            policyNote = `policy 变体（8082）白名单内：editor:toggle-bold → 204 X-Awaiting-User-Interaction=${hdrFalse}（req=${exec.requestId}）、command-palette:open → 204 头=${hdrTrue}（req=${popup.requestId}）+ MCP command_execute awaitingUserInteraction=true（req=${mcp.requestId}）、app:open-settings → 403/40304`;
-          }
-        } finally {
-          await pctx.close();
-        }
-      } else {
-        policyNote = `policy 变体 env 无效：${[...loaded.missing, ...loaded.errors].join('; ')}`;
-      }
-    }
-
-    const mainNote = `主实例默认空 commandAllowlist：editor:toggle-bold 与 command-palette:open → 403/40304（req=${denied.requestId}/${denied2.requestId}）`;
-    if (policyOk && roOk) {
-      return { evidence: `${mainNote}；${policyNote}；${roNote}` };
-    }
-    return { result: 'BLOCKED', evidence: `${mainNote}；${policyNote}；${roNote}` };
-  });
+  await ctx.cell('O12-X', () => o12X(ctx, state));
 
   // ---------- O16-X ----------
   await ctx.cell('O16-X', async () => {

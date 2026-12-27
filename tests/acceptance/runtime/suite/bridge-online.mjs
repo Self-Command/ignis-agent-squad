@@ -1,16 +1,32 @@
-// Online-only pass for cells that become verifiable when an Ignis browser
-// tab (Obsidian runtime + companion bridge) is open: O11-R, O12-R, O16-X, O16-R.
-// Run separately after opening the Ignis page; results override the offline
-// BLOCKED entries. When the bridge is offline every cell stays BLOCKED.
+// Online-only pass for cells that verify only with an Ignis browser tab
+// (Obsidian runtime + companion bridge) open: O9-Q/O9-E (Bases runtime),
+// O10-R/Q/E (Dataview adapter), O11-R (plugins), O12-R/X (commands),
+// O13-R/Q/X (extensions), O16-X/R (UI).
+// Run after opening the Ignis page (`online.ps1 -Name main`, plus
+// `-Name policy` for the allowlisted command path in O12-X); results override
+// the offline BLOCKED entries. When the bridge is offline every cell stays
+// BLOCKED.
 import assert from 'node:assert/strict';
+import { o10E, o10Q, o10R, o12X, o13Q, o13R, o13X, o9E, o9Q } from './bridge-online-cells.mjs';
 
-export const cells = ['O11-R', 'O12-R', 'O16-X', 'O16-R'];
+export const cells = [
+  'O9-Q', 'O9-E',
+  'O10-R', 'O10-Q', 'O10-E',
+  'O11-R',
+  'O12-R', 'O12-X',
+  'O13-R', 'O13-Q', 'O13-X',
+  'O16-X', 'O16-R',
+];
 
 function offline(res) {
   return res.status === 503 && res.json && res.json.errorCode === 50301;
 }
 
-export async function run(ctx) {
+export async function run(ctx, state = {}) {
+  // ---------- O9-Q / O9-E ----------
+  await ctx.cell('O9-Q', () => o9Q(ctx));
+  await ctx.cell('O9-E', () => o9E(ctx));
+
   // ---------- O11-R ----------
   await ctx.cell('O11-R', async () => {
     const res = await ctx.rest('GET', '/plugins');
@@ -57,6 +73,19 @@ export async function run(ctx) {
       evidence: `GET /commands/ → 200，${list.length} 个命令（id+name 唯一；前 2: ${list.slice(0, 2).map((c) => c.id).join(', ')}；req=${res.requestId}）`,
     };
   });
+
+  // ---------- O12-X ----------
+  await ctx.cell('O12-X', () => o12X(ctx, state));
+
+  // ---------- O13-R / O13-Q / O13-X ----------
+  await ctx.cell('O13-R', () => o13R(ctx));
+  await ctx.cell('O13-Q', () => o13Q(ctx));
+  await ctx.cell('O13-X', () => o13X(ctx));
+
+  // ---------- O10-R / O10-Q / O10-E ----------
+  await ctx.cell('O10-R', () => o10R(ctx));
+  await ctx.cell('O10-Q', () => o10Q(ctx));
+  await ctx.cell('O10-E', () => o10E(ctx));
 
   // ---------- O16-X ----------
   await ctx.cell('O16-X', async () => {
