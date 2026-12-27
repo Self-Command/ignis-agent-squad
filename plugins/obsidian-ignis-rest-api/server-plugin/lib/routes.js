@@ -53,9 +53,13 @@ function rootStatusPayload(plugin,{authenticated=false,enabledVaults,apiExtensio
 function extensionResponse(res,result){if(!result)return false;for(const[k,v]of Object.entries(result.headers||{}))if(v!=null)res.setHeader(k,String(v));res.status(result.statusCode||200);if(result.bodyEncoding==='base64')return res.send(Buffer.from(result.body||'','base64'));if(result.body===undefined||result.body===null)return res.end();if(result.bodyType==='json'||typeof result.body==='object')return res.json(result.body);return res.send(String(result.body));}
 
 async function resolveFileAndTarget(plugin,vaultId,segments,{allowMissingWhole=false}={}){
-  const service=plugin.service;if(!segments.length)return{filePath:'',targetType:null,target:null,targetSegments:null,isDirectory:true};
-  const whole=segments.join('/');const wholeStat=await service.pathState(vaultId,whole);if(wholeStat){if(wholeStat.isDirectory())return{filePath:whole,targetType:null,target:null,targetSegments:null,isDirectory:true};if(wholeStat.isFile())return{filePath:whole,targetType:null,target:null,targetSegments:null,isDirectory:false};}
-  for(let i=segments.length-1;i>=1;i--){const candidate=segments.slice(0,i).join('/');const st=await service.pathState(vaultId,candidate);if(!st?.isFile())continue;const rest=segments.slice(i);const type=rest[0];if(!['heading','block','frontmatter'].includes(type)||rest.length<2)return null;const parts=rest.slice(1);return{filePath:candidate,targetType:type,target:type==='heading'?parts:parts.join('/'),targetSegments:parts,isDirectory:false};}
+  const service=plugin.service;
+  // POSIX stat() returns ENOTDIR when an ancestor segment is a file ("a.md/heading/Title"),
+  // while Windows reports ENOENT. Treat both as "not a path" so URL targets resolve on Linux.
+  const pathState=async(rel)=>{try{return await service.pathState(vaultId,rel);}catch(e){if(e&&(e.code==='ENOTDIR'||e.code==='ENOENT'))return null;throw e;}};
+  if(!segments.length)return{filePath:'',targetType:null,target:null,targetSegments:null,isDirectory:true};
+  const whole=segments.join('/');const wholeStat=await pathState(whole);if(wholeStat){if(wholeStat.isDirectory())return{filePath:whole,targetType:null,target:null,targetSegments:null,isDirectory:true};if(wholeStat.isFile())return{filePath:whole,targetType:null,target:null,targetSegments:null,isDirectory:false};}
+  for(let i=segments.length-1;i>=1;i--){const candidate=segments.slice(0,i).join('/');const st=await pathState(candidate);if(!st?.isFile())continue;const rest=segments.slice(i);const type=rest[0];if(!['heading','block','frontmatter'].includes(type)||rest.length<2)return null;const parts=rest.slice(1);return{filePath:candidate,targetType:type,target:type==='heading'?parts:parts.join('/'),targetSegments:parts,isDirectory:false};}
   if(allowMissingWhole)return{filePath:whole,targetType:null,target:null,targetSegments:null,isDirectory:false,missing:true};return null;
 }
 
