@@ -1,0 +1,8 @@
+{
+  "type": "http",
+  "url": "https://<ignis-host>/api/ext/local-rest-api/mcp/",
+  "headers": {
+    "Authorization": "Bearer ${IGNIS_API_KEY}",
+    "X-Ignis-Vault": "<vault-id>"
+  }
+}
