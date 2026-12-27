@@ -12,4 +12,5 @@ Closes #<!-- issue id -->
 - [ ] Tests added/updated; CI green before requesting review
 - [ ] Docs/changelog delta included — or explicitly N/A because: 
 - [ ] Schema changes state their migration phase (expand / dual-write / backfill / read-switch / contract)
+- [ ] Shipped plugin behavior changed? Release impact and rollback path noted (`docs/runbooks/release-and-rollback.md`)
 - [ ] No drive-by changes smuggled in ("while I was here" is a separate PR)
