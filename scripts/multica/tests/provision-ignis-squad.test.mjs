@@ -526,6 +526,32 @@ test('dry-run prints the full plan and does not mutate the workspace', () => {
   assert.match(run.output, /创建 autopilot「Ignis vault 健康巡检」/);
 });
 
+test('dry-run with existing agents and a missing workspace MCP reports planned, not blocked, and exits 0', () => {
+  const fake = createFakeMultica();
+  // Reach the real-world partial state: skills, agents, squad and autopilot exist while workspace MCP does not
+  // (its creation needs a workspace owner/admin session).
+  fake.state.permissions.workspaceMcp = false;
+  const seed = runWith(fake, ['--apply', ...BASE_ARGV, '--skip-env', '--with-autopilot']);
+  assert.equal(seed.code, 1, seed.output);
+  assert.equal(fake.state.agents.length, 4);
+  assert.equal(fake.state.skills.length, 3);
+  assert.equal(fake.state.mcps.length, 0);
+  assert.equal(fake.state.squads.length, 1);
+  assert.equal(fake.state.autopilots.length, 1);
+  const mutationsBefore = fake.state.mutations.length;
+
+  const run = runWith(fake, ['--dry-run', ...BASE_ARGV, '--with-autopilot']);
+  assert.equal(run.code, 0, run.output);
+  assert.equal(fake.state.mutations.length, mutationsBefore, 'dry-run must not mutate');
+  assert.match(run.output, /RESULT: PASS/);
+  assert.match(run.output, /失败 0 · 受阻 0/);
+  assert.doesNotMatch(run.output, /\[x\]/);
+  assert.match(run.output, /\[>\] 创建 workspace MCP ignis/);
+  for (const member of ROSTER) {
+    assert.match(run.output, new RegExp(`\\[>\\] agent ${member.name}：挂载 MCP ignis（workspace MCP 创建后执行 multica agent mcp add）`));
+  }
+});
+
 test('apply creates skills, MCP, 4 agents, bindings, squad, autopilot and verifies them', (t) => {
   const fake = createFakeMultica();
   const keyFile = makeKeyFile(t);
@@ -572,6 +598,8 @@ test('apply creates skills, MCP, 4 agents, bindings, squad, autopilot and verifi
     assert.ok(!call.some((arg) => String(arg).includes(KEY)), `key leaked into CLI args: ${call.join(' ')}`);
   }
   assert.ok(!run.output.includes(KEY), 'key leaked into output');
+  assert.match(run.output, /来源 --ignis-key-file 文件（路径与值不显示）/);
+  assert.ok(!run.output.includes(keyFile), 'key file path is not printed');
   for (const write of fake.state.envWrites) {
     assert.equal(fs.existsSync(write.filePath), false, 'temp env file removed after set');
   }

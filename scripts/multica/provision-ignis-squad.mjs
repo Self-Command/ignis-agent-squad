@@ -664,7 +664,7 @@ export function runProvision(options, deps = {}) {
       options.skipEnv
         ? '--skip-env（跳过 custom_env 注入）'
         : key
-          ? `来源 ${source === 'file' ? options.ignisKeyFile : '环境变量 IGNIS_API_KEY'}（值不显示）`
+          ? `来源 ${source === 'file' ? '--ignis-key-file 文件（路径与值不显示）' : '环境变量 IGNIS_API_KEY（值不显示）'}`
           : '未提供（需要时用 --ignis-key-file 或环境变量 IGNIS_API_KEY）'
     }`);
 
@@ -855,7 +855,6 @@ export function runProvision(options, deps = {}) {
 
     // ---------- 3. agents ----------
     const agentIds = new Map();
-    const failedAgents = new Set();
     for (const member of ROSTER) {
       const existing = agentByName.get(member.name);
       const desiredInstructions = instructionsByAgent.get(member.name);
@@ -904,7 +903,6 @@ export function runProvision(options, deps = {}) {
         agentIds.set(member.name, id);
         report('created', `agent ${member.name} → ${id}`);
       } catch (err) {
-        failedAgents.add(member.name);
         report('failed', `创建 agent ${member.name}`, err);
       }
     }
@@ -913,11 +911,10 @@ export function runProvision(options, deps = {}) {
     for (const member of ROSTER) {
       const agentId = agentIds.get(member.name);
       if (!agentId) {
-        const kind = failedAgents.has(member.name) || dryRun === false ? 'blocked' : 'planned';
-        if (kind === 'blocked') {
-          report('blocked', `agent ${member.name} 的 skill / MCP / custom_env 绑定（依赖 agent 创建）`);
-        } else {
+        if (dryRun) {
           report('planned', `agent ${member.name}：绑定 skills [${member.skills.join(', ')}]；挂载 MCP ${options.mcpName}；注入 ${ENV_KEY}`);
+        } else {
+          report('blocked', `agent ${member.name} 的 skill / MCP / custom_env 绑定（依赖 agent 创建）`);
         }
         continue;
       }
@@ -926,7 +923,11 @@ export function runProvision(options, deps = {}) {
       const requiredSkillIds = member.skills.map((n) => skillIds.get(n)).filter(Boolean);
       const missingSkillNames = member.skills.filter((n) => !skillIds.has(n));
       if (missingSkillNames.length > 0) {
-        report('blocked', `agent ${member.name} 绑定 skill ${missingSkillNames.join(', ')}（依赖 skill 创建）`);
+        if (dryRun) {
+          report('planned', `agent ${member.name}：绑定 skill ${missingSkillNames.join(', ')}（随 skill 创建后执行 multica agent skills add）`);
+        } else {
+          report('blocked', `agent ${member.name} 绑定 skill ${missingSkillNames.join(', ')}（依赖 skill 创建）`);
+        }
       } else if (dryRun) {
         report('planned', `agent ${member.name}：确保绑定 skills [${member.skills.join(', ')}]（multica agent skills add）`);
       } else {
@@ -952,7 +953,11 @@ export function runProvision(options, deps = {}) {
 
       // 4b. workspace MCP mount
       if (!mcpId) {
-        report('blocked', `agent ${member.name} 挂载 MCP ${options.mcpName}（依赖 workspace MCP 创建）`);
+        if (dryRun) {
+          report('planned', `agent ${member.name}：挂载 MCP ${options.mcpName}（workspace MCP 创建后执行 multica agent mcp add）`);
+        } else {
+          report('blocked', `agent ${member.name} 挂载 MCP ${options.mcpName}（依赖 workspace MCP 创建）`);
+        }
       } else if (dryRun) {
         report('planned', `agent ${member.name}：确保挂载 MCP ${options.mcpName}（multica agent mcp add）`);
       } else {
