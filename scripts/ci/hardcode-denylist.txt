@@ -1,0 +1,17 @@
+# Denylist for the AC-G2 hardcode scan (scripts/ci/hardcode-scan.mjs).
+# One literal per line; matching is case-insensitive. `#` starts a comment.
+# Add the vault, directory and user names used by DEV-152 / DEV-153 fixtures and
+# the live acceptance run. Core plugin code (server-plugin/) and core skills
+# (skills/) must contain zero hits; tests/ and docs/ are not scanned.
+
+# Test vault names (PRD §8.2 acceptance examples and test fixtures)
+demo-2026
+test-vault
+test_vault
+TestVault
+ignis-test-vault
+ignis-test
+
+# User names (operator / test users)
+hualuo9700
+BY9700
