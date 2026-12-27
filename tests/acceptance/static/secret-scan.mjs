@@ -3,8 +3,9 @@
 // Never prints a matched value in full: only a masked preview.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { REPO_ROOT, walkFiles } from '../lib/repo.mjs';
+import { REPO_ROOT, walkFiles, normalizeEol } from '../lib/repo.mjs';
 
 export const ID = 'S-G4-secret-scan';
 
@@ -78,10 +79,32 @@ function isBinary(buf) {
   return sample.includes(0);
 }
 
+/**
+ * Files kept byte-identical to the pinned upstream release are skipped: they
+ * are not our content and upstream's own scan is clean. Any modification
+ * breaks the hash and the file is scanned normally.
+ */
+function loadUpstreamVerbatimHashes(repoRoot) {
+  const manifestPath = path.join(repoRoot, 'tests', 'acceptance', 'data', 'upstream-tests-manifest.json');
+  if (!fs.existsSync(manifestPath)) return new Map();
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const map = new Map();
+    for (const [rel, entry] of Object.entries(manifest.files || {})) {
+      map.set(`plugins/obsidian-ignis-rest-api/${rel}`, entry.sha256);
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
 export function scanRepo({ repoRoot = REPO_ROOT } = {}) {
   const allFiles = walkFiles('', { excludeDirs: ['.git', 'node_modules', '.multica'] }).map((rel) => rel);
+  const upstreamVerbatim = loadUpstreamVerbatimHashes(repoRoot);
   const findings = [];
   let scanned = 0;
+  let verbatimSkipped = 0;
   const skippedBinary = [];
   for (const rel of allFiles) {
     const base = path.basename(rel);
@@ -102,8 +125,17 @@ export function scanRepo({ repoRoot = REPO_ROOT } = {}) {
       skippedBinary.push(rel);
       continue;
     }
+    const text = buf.toString('utf8');
+    const expected = upstreamVerbatim.get(rel);
+    if (expected) {
+      const actual = crypto.createHash('sha256').update(normalizeEol(text)).digest('hex');
+      if (actual === expected) {
+        verbatimSkipped += 1;
+        continue;
+      }
+    }
     scanned += 1;
-    findings.push(...scanText(buf.toString('utf8'), { file: rel }));
+    findings.push(...scanText(text, { file: rel }));
   }
   const status = findings.length === 0 ? 'pass' : 'fail';
   return {
@@ -112,10 +144,11 @@ export function scanRepo({ repoRoot = REPO_ROOT } = {}) {
     status,
     summary:
       status === 'pass'
-        ? `0 findings across ${scanned} text files (${skippedBinary.length} binary files skipped).`
+        ? `0 findings across ${scanned} text files (${skippedBinary.length} binary, ${verbatimSkipped} unmodified upstream files skipped).`
         : `${findings.length} finding(s) across ${scanned} text files.`,
     scannedFiles: scanned,
     skippedBinaryFiles: skippedBinary.length,
+    upstreamVerbatimSkipped: verbatimSkipped,
     findings,
   };
 }

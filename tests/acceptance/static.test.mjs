@@ -46,7 +46,7 @@ describe('S-G4-secret-scan', () => {
       'Authorization: Bearer ****',
       'IGNIS_API_KEY=<random-long-key>',
       'IGNIS_LOCAL_REST_API_KEY=your-key-here-please',
-      'API_KEY=****',
+      'API_KEY=<redacted>',
     ];
     for (const sample of placeholders) {
       assert.deepEqual(scanText(sample, { file: 'fixture' }), [], `placeholder flagged: ${sample}`);

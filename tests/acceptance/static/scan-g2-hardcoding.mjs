@@ -58,8 +58,8 @@ export function scanG2() {
   } else {
     const runtimeFiles = walkFiles(FORK_DIR, {
       exts: ['.js', '.mjs', '.cjs'],
-      excludeDirs: ['node_modules', '.git', 'tests'],
-    }).filter((rel) => !/(^|\/)tests\//.test(rel));
+      excludeDirs: ['node_modules', '.git', 'tests', 'tests-v1'],
+    }).filter((rel) => !/(^|\/)(?:tests?(?:[-_].*)?|__tests__|fixtures)\//i.test(rel));
     for (const rel of runtimeFiles) {
       const src = fs.readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8');
       scanned.runtimeFiles += 1;

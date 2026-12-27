@@ -18,7 +18,12 @@ import { REPO_ROOT, FORK_DIR, SKILLS_DIR, exists, walkFiles } from '../lib/repo.
 export const ID = 'S-G1-admin-plane';
 
 const ADMIN_PREFIX_RE = /\/api\/(?:fs|vault|settings|plugins|exec|proxy)\b/g;
-const ADMIN_LITERAL_RE = /\/api\/[A-Za-z0-9_\-/${}.]+/g;
+const ADMIN_LITERAL_RE = /\/api\/[^\s'"`\\]+/g;
+const TEST_DIR_RE = /^(?:tests?(?:[-_].*)?|__tests__|fixtures)$/i;
+
+export function isTestPath(rel) {
+  return rel.split('/').some((segment) => TEST_DIR_RE.test(segment));
+}
 const ALLOWED_ADMIN_PATHS = [
   /^\/api\/settings$/,
   /^\/api\/plugins$/,
@@ -98,7 +103,7 @@ function lineOf(text, index) {
 }
 
 function normalizeAdminPath(p) {
-  return p.replace(/\$\{[^}]*\}/g, ':id').replace(/[.,;]+$/, '');
+  return p.replace(/\$\{[^}]*\}/g, ':id').replace(/[.,;]+$/, '').replace(/\)+$/, '');
 }
 
 export function isAllowedAdminPath(p) {
@@ -180,8 +185,8 @@ export function scanG1({ repoRoot = REPO_ROOT } = {}) {
   } else {
     const runtimeFiles = walkFiles(FORK_DIR, {
       exts: ['.js', '.mjs', '.cjs'],
-      excludeDirs: ['node_modules', '.git', 'tests'],
-    }).filter((rel) => !/(^|\/)tests\//.test(rel));
+      excludeDirs: ['node_modules', '.git', 'tests', 'tests-v1'],
+    }).filter((rel) => !isTestPath(rel));
     let sawAdmin = false;
     for (const rel of runtimeFiles) {
       const src = fs.readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8');

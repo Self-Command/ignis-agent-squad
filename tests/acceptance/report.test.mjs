@@ -4,8 +4,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { loadProjectSpecs } from './lib/load.mjs';
-import { REPORT_DOC_PATH, abs, splitTableRow, isSeparatorRow } from './lib/repo.mjs';
+import {
+  REPORT_DOC_PATH,
+  MATRIX_DOC_PATH,
+  abs,
+  exists,
+  splitTableRow,
+  isSeparatorRow,
+  REPO_ROOT,
+} from './lib/repo.mjs';
+import { RECORDS_DOC_PATH, loadCellResults, renderRecordsDoc } from './generate-acceptance-records.mjs';
 
 const { matrix, extraTests, staticChecks } = loadProjectSpecs();
 const reportPath = abs(REPORT_DOC_PATH);
@@ -108,5 +118,61 @@ describe('acceptance report integrity (AC-G6)', () => {
         assert.equal(Number(row[1]), body.length, 'summary total out of sync');
       }
     }
+  });
+});
+
+describe('per-cell acceptance records for the CI AC-G6 gate (docs/acceptance/v1-acceptance-report.md)', () => {
+  it('is generated from cell-results.json and covers 74 cells (73 v1 + O14-X)', () => {
+    const target = abs(RECORDS_DOC_PATH);
+    assert.ok(fs.existsSync(target), `${RECORDS_DOC_PATH} is missing`);
+    const current = fs.readFileSync(target, 'utf8');
+    assert.equal(
+      current,
+      renderRecordsDoc(),
+      'v1-acceptance-report.md is stale — run: node tests/acceptance/generate-acceptance-records.mjs',
+    );
+    const { rows } = loadCellResults();
+    assert.equal(rows.length, 74);
+    const v1 = rows.filter((r) => r.cell !== 'O14-X');
+    assert.equal(v1.length, 73);
+    assert.equal(new Set(rows.map((r) => r.cell)).size, 74);
+    assert.ok(rows.some((r) => r.cell === 'O6-D' && r.ac === 'AC-O6W'), 'O6-D row shares AC-O6W');
+    assert.ok(rows.some((r) => r.cell === 'O14-X' && r.ac === 'AC-O14X'));
+    for (const r of rows) {
+      assert.ok(/^(PASS|FAIL|BLOCKED)$/.test(r.result), `${r.cell} result`);
+      assert.ok(r.evidence.length >= 3, `${r.cell} evidence`);
+      assert.equal(r.evidence.includes('|'), false, `${r.cell} evidence must not contain a pipe`);
+    }
+  });
+
+  it('cell results agree with docs/qa/acceptance-report.md statuses', () => {
+    const rows = sectionTables(/^## .*AC 逐格状态/);
+    const body = rows.filter((r) => /^AC-/.test(normalizeId(r[0])));
+    const byAc = new Map(body.map((r) => [normalizeId(r[0]), r[1]]));
+    const { rows: cellRows } = loadCellResults();
+    const map = { PASS: 'pass', FAIL: 'fail', BLOCKED: 'blocked' };
+    for (const r of cellRows) {
+      assert.equal(
+        byAc.get(r.ac),
+        map[r.result],
+        `${r.cell} (${r.ac}): records=${r.result} vs report AC status=${byAc.get(r.ac)}`,
+      );
+    }
+  });
+
+  it('passes the CI gate scripts/ci/acceptance-records.mjs when present', () => {
+    const script = 'scripts/ci/acceptance-records.mjs';
+    if (!exists(script)) return;
+    const proc = spawnSync(process.execPath, [script], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.equal(
+      proc.status,
+      0,
+      `CI acceptance-records gate failed:\n${proc.stdout}\n${proc.stderr}`,
+    );
+    assert.match(proc.stdout + proc.stderr, /74\/74 cells recorded/);
   });
 });

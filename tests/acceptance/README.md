@@ -18,6 +18,11 @@ node tests/acceptance/run-static.mjs --check-refs --run-upstream
 node tests/acceptance/generate-matrix.mjs
 node tests/acceptance/generate-matrix.mjs --check
 
+# 生成 / 校验逐格验收记录（CI AC-G6 门禁读取 docs/acceptance/v1-acceptance-report.md）
+node tests/acceptance/generate-acceptance-records.mjs
+node tests/acceptance/generate-acceptance-records.mjs --check
+node scripts/ci/acceptance-records.mjs
+
 # 验收环境预检（只读；不打印密钥）
 node tests/acceptance/runtime/preflight.mjs [--json]
 ```
@@ -27,6 +32,8 @@ node tests/acceptance/runtime/preflight.mjs [--json]
 | 路径 | 作用 |
 |---|---|
 | `generate-matrix.mjs` + `lib/matrix.mjs` | 从 PRD §7.1/§8.2/§9/§10 与契约 §5/§8 派生 88 行 1:1 矩阵，写入 `docs/qa/acceptance-matrix.md` |
+| `generate-acceptance-records.mjs` | 从 `data/cell-results.json` 生成 `docs/acceptance/v1-acceptance-report.md`（CI 门禁 `scripts/ci/acceptance-records.mjs` 期望的 `Cell / AC / Result / Evidence` 表，74 行 = 73 v1 + O14-X） |
+| `data/cell-results.json` | 逐格结果（`PASS` / `FAIL` / `BLOCKED`）+ 证据；运行验收后先改这里再重新生成记录 |
 | `data/extra-acs.json` | AC-E1–E8、AC-G1–G7 的验收绑定（格、op、机制、检查 ID） |
 | `data/extra-tests.json` | 架构 §7 hand-off 的额外必测（`X-*`），全部关联到某个 AC |
 | `data/static-checks.json` | 静态/契约检查登记表（`S-*`），供报告 guard 校验 |
@@ -43,8 +50,10 @@ node tests/acceptance/runtime/preflight.mjs [--json]
 | `runtime/client.test.mjs` | 客户端、安全门、预检的单元测试（本地 mock server；不产生任何 Ignis 证据） |
 | `matrix.test.mjs` | `S-MATRIX`：73/72/1/7 计数、§10↔§8.2↔§9↔§7.1 一致、矩阵文档防漂移 |
 | `contract.test.mjs` | `S-CONTRACT`：§5⇄§8 三向一致、无 v2/负向 op、MCP 名唯一、上游 18 工具注解、§11 负向面 |
+| `impl-conformance.test.mjs` | `S-IMPL-CONFORMANCE`：实现 catalog（81 ops）⇄ 契约 §5/§8 逐 op 一致；fork 不存在时 skip |
+| `impl/negative-surface.test.mjs` | `S-IMPL-NEGATIVE`：进程内真实路由负向面探针（`/api/exec`、`/api/proxy` 等 → 40400；`capabilities`/`tools/list` 无 eval/exec/proxy）；fork 不存在时 skip |
 | `static.test.mjs` | 各静态 guard 的自测（正/负样例）与当前仓库 0 findings 断言 |
-| `report.test.mjs` | `S-REPORT-integrity`：报告 88 AC 与矩阵 1:1、状态词表、pass/fail 必须有带日期的证据 |
+| `report.test.mjs` | `S-REPORT-integrity` / `S-ACCEPTANCE-RECORDS`：报告 88 AC 与矩阵 1:1、状态词表、pass/fail 必须有带日期的证据；逐格记录与报告状态一致并执行 CI 门禁 |
 
 ## 状态词表（报告）
 
@@ -71,11 +80,11 @@ node tests/acceptance/runtime/preflight.mjs [--json]
 - vault id 与 `IGNIS_VAULT`（生产 vault）相同 → 拒绝。
 - 运行时测试必须只在这一个 QA vault 内创建/删除数据；夹具命名以 `ignis-qa` / `QA-Acceptance` 为 canary，核心代码与 skill 不得出现这些字符串（`S-G2-hardcoding`）。
 
-## 接入 DEV-152 之后的步骤
+## 接入 DEV-152 之后的状态（PR #10 已开）
 
-1. `node --test` — 矩阵/契约/静态/报告 guard 全绿。
-2. `node tests/acceptance/run-static.mjs --run-upstream` — G1/G2/G5 由 `blocked` 转为 `pass`/`fail`；上游 8 测试须全绿（AC-G5）。
-3. 逐 AC 编写运行时用例（命名 `R-AC-<AC>`，与矩阵「验证 / 测试 ID」列一致），从 `runtime/client.mjs` 发起 REST 与 MCP 调用，把状态与证据回填 `docs/qa/acceptance-report.md` 的 §4；额外必测（`X-*`）回填 §5。
+1. `node --test` — 矩阵/契约/静态/报告 guard 全绿；fork 在树时 `impl-conformance` 与 `impl/negative-surface` 自动执行（fork 不在时以明确原因 skip）。
+2. `node tests/acceptance/run-static.mjs --run-upstream` — G1/G2/G5 由 `blocked` 转为 `pass`/`fail`；上游 8 测试须全绿（AC-G5；Windows 上 `config-security.test.js:37` 的 NTFS mode 断言为上游既有失败，以 Linux CI 为准）。
+3. 逐 AC 编写运行时用例（命名 `R-AC-<AC>`，与矩阵「验证 / 测试 ID」列一致），从 `runtime/client.mjs` 发起 REST 与 MCP 调用；把每格结果写入 `tests/acceptance/data/cell-results.json` → 运行 `node tests/acceptance/generate-acceptance-records.mjs` 更新 `docs/acceptance/v1-acceptance-report.md`，并在 `docs/qa/acceptance-report.md` §4/§5 回填状态与证据。
 4. 失败项保留最小复现（请求/响应 + `requestId` + 对应审计行），回本 issue 由 @trigger 转 @valve。
 
 ## 重新生成上游清单

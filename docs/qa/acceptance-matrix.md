@@ -82,11 +82,11 @@
 | **AC-O13R** | O13-R | 测试扩展注册后 `apiExtensions` 列出它、`plugins list` hasApi=true | `extension.list` → REST `GET /extensions` · MCP `extension_list`<br>`plugin.list` → REST `GET /plugins` · MCP `plugin_list` | 50301 | `R-AC-O13R` |
 | **AC-O13Q** | O13-Q | `tools/list` 含扩展注册的工具 | `capability.list` → REST `GET /capabilities` · MCP `capabilities_list`<br>`extension.list` → REST `GET /extensions` · MCP `extension_list` | 40401 | `R-AC-O13Q` |
 | **AC-O13X** | O13-X | 测试扩展经 REST 与 MCP 调用成功；未注册路径 404；Dataview 适配器调用成功；API 表面无任意 eval 入口 | `extension.route` → REST `{METHOD} {BASE}{注册路径}（动态）` · MCP `—`<br>`extension.tool` → REST `—` · MCP `动态工具名（tools/list 合并）`<br>`dataview.detect` → REST `GET /dataview` · MCP `dataview_detect`<br>`dataview.query` → REST `POST /dataview/query` · MCP `dataview_query` | 40301, 40305, 40400, 50301, 50303 | `R-AC-O13X` |
-| **AC-O13E** | O13-E | 能力清单含名称、来源插件、支持的操作 | `capability.list` → REST `GET /capabilities` · MCP `capabilities_list` | 40401 | `R-AC-O13E` |
+| **AC-O13E** | O13-E | 能力清单含名称、来源插件、支持的操作 | `capability.list` → REST `GET /capabilities` · MCP `capabilities_list` | 40401 | `R-AC-O13E`, `S-IMPL-CONFORMANCE`, `S-IMPL-NEGATIVE` |
 | **AC-O14R** | O14-R | 读取返回白名单键（无密钥字段）；服务器插件列表与 Ignis 一致 | `server.settings.get` → REST `GET /server/settings` · MCP `server_settings_get`<br>`server.plugins.list` → REST `GET /server/plugins` · MCP `server_plugins_list` | 40306, 50302 | `R-AC-O14R` |
 | **AC-O14W** | O14-W | 修改 `tabTitle`/`writeCoalesceMs` 后读回生效；启用/停用服务器插件后列表反映变化 | `server.settings.update` → REST `PATCH /server/settings` · MCP `server_settings_update`<br>`server.plugins.enable` → REST `POST /server/plugins/{id}/enable` · MCP `server_plugin_enable`<br>`server.plugins.disable` → REST `POST /server/plugins/{id}/disable` · MCP `server_plugin_disable` | 40091, 40306, 40403, 50302 | `R-AC-O14W` |
 | **AC-O14E** | O14-E | 负数、越界、非法枚举被拒绝且不生效 | `server.settings.update` → REST `PATCH /server/settings` · MCP `server_settings_update` | 40091 | `R-AC-O14E` |
-| **AC-O14X** | O14-X（负向） | 插件 API 表面不存在 `/api/exec`、`/api/proxy` 代理入口（调用 404；评审确认） | 无入口（负向，见契约 §11） | 40400 | `S-G1-admin-plane`, `X-NEG-1` |
+| **AC-O14X** | O14-X（负向） | 插件 API 表面不存在 `/api/exec`、`/api/proxy` 代理入口（调用 404；评审确认） | 无入口（负向，见契约 §11） | 40400 | `S-IMPL-NEGATIVE`, `S-G1-admin-plane`, `X-NEG-1` |
 | **AC-O15R** | O15-R | 删除一个文件后，回收站列表返回原路径与回收路径 | `trash.list` → REST `GET /trash` · MCP `trash_list` | 40091 | `R-AC-O15R` |
 | **AC-O15Q** | O15-Q | 按原路径可查到对应回收项 | `trash.find` → REST `GET /trash/find?path=&limit=&offset=` · MCP `trash_find` | 40021, 40302 | `R-AC-O15Q` |
 | **AC-O15D** | O15-D | 恢复后回原路径且内容一致；原路径已存在 → 409 或 `overwrite=true`；清空无 `confirm` 拒绝，带确认后条目消失且不可恢复 | `trash.restore` → REST `POST /trash/restore` · MCP `trash_restore`<br>`trash.purge` → REST `POST /trash/purge` · MCP `trash_purge` | 40092, 40093, 40400, 40920 | `R-AC-O15D`, `X-CONFIRM-3` |
@@ -105,18 +105,18 @@
 | **AC-E5** | 按 README 把插件 `/mcp/` 配为 workspace MCP 并挂到 agent；agent 运行时 `tools/list` 可见且至少一次调用成功。 | Multica workspace MCP（`ignis`）→ `POST {BASE}/mcp/`；header `Authorization: Bearer ${IGNIS_API_KEY}` + `X-Ignis-Vault` | — | `S-ENV-preflight`, `X-E5-1` |
 | **AC-E6** | 创建 autopilot → `trigger` 立即运行 → `autopilot runs` 成功且有结果；依赖缺失时错误可见、不静默失败。 | `multica autopilot create/trigger/runs`（引用 skill；插件无新入口） | — | `R-AC-E6` |
 | **AC-E7** | 插件在真实 Ignis 上经 `/api/ext/local-rest-api` 挂载并按 vault 启停；上游 `tests/`（8 个文件）全部通过。 | Ignis server-plugin 契约：`id: local-rest-api`，挂载 `/api/ext/{pluginId}`，按 vault 启停 | — | `S-G5-upstream-tests`, `X-G5-1`, `R-AC-E7` |
-| **AC-E8** | 插件 API 表面不存在任意 eval 或 `/api/exec`、`/api/proxy` 代理；代码评审确认。 | 负向：无任意 eval、无 `/api/exec`、`/api/proxy` 代理 | — | `S-G1-admin-plane`, `S-CONTRACT`, `X-NEG-1`, `X-NEG-2` |
+| **AC-E8** | 插件 API 表面不存在任意 eval 或 `/api/exec`、`/api/proxy` 代理；代码评审确认。 | 负向：无任意 eval、无 `/api/exec`、`/api/proxy` 代理 | — | `S-G1-admin-plane`, `S-CONTRACT`, `X-NEG-1`, `X-NEG-2`, `S-IMPL-NEGATIVE` |
 
 ## 3. 横切约束（AC-G1–AC-G7）
 
 | AC | PRD 验收标准 | 落点 | 验证 / 测试 ID |
 |---|---|---|---|
-| **AC-G1** | 验收运行后，运行/网络日志中直连 `/api/fs`、`/api/vault`、`/api/settings`、`/api/plugins`、`/api/exec` 的写调用 = 0；所有写操作在审计日志可查。 | 单一入口：全部对象操作经插件 REST/MCP；管理面只经 `lib/admin.js` 固定回环白名单 | `S-G1-admin-plane`, `X-AUDIT-1`, `R-AC-G1`, `S-CONTRACT`, `S-E1-skill-constraints` |
+| **AC-G1** | 验收运行后，运行/网络日志中直连 `/api/fs`、`/api/vault`、`/api/settings`、`/api/plugins`、`/api/exec` 的写调用 = 0；所有写操作在审计日志可查。 | 单一入口：全部对象操作经插件 REST/MCP；管理面只经 `lib/admin.js` 固定回环白名单 | `S-G1-admin-plane`, `X-AUDIT-1`, `R-AC-G1`, `S-CONTRACT`, `S-IMPL-CONFORMANCE`, `S-E1-skill-constraints` |
 | **AC-G2** | 对核心代码与核心 skill 搜索测试用 vault 名/目录名/用户名 → 0 命中；新增业务用法只新增 skill（`git diff` 为空）。 | 不按场景固化：canary 扫描核心代码/skill；新业务用法只新增 skill（git diff 为空） | `S-G2-hardcoding`, `X-G2-1`, `R-AC-G2` |
 | **AC-G3** | `docs/research/source-map.md` 与 §8 矩阵逐格一致；抽查 3 个 ref 可解析；许可证与源仓库 LICENSE 一致；每个「新建」格附 ≥2 个检索链接与理由。 | `docs/research/source-map.md` 与 PRD §8 矩阵逐格一致；ref 可解析；许可证一致；新建格 ≥2 检索证据 | `S-G3-source-map`, `X-G3-1` |
 | **AC-G4** | 只读模式拒绝所有写；禁止/未允许路径被拒绝；破坏性操作无确认被拒绝；审计日志不含正文与密钥、可导出；secret scan 0 命中。 | 统一安全模型：只读门 / 路径门 / 确认门 / 审计 / 密钥隔离（契约 §2、§3） | `S-G4-secret-scan`, `X-RO-1`, `X-RO-2`, `X-RO-3`, `X-PATH-1`, `X-PATH-2`, `X-PATH-3`, `X-PATH-4`, `X-CONFIRM-1`, `X-CONFIRM-2`, `X-CONFIRM-3`, `X-AUDIT-1`, `X-AUDIT-2`, `X-AUTH-1`, `X-SECRET-1`, `R-AC-G4`, `S-G1-admin-plane` |
 | **AC-G5** | 上游 `tests/` 全部通过（8 个测试文件）。 | 上游 `tests/`（8 文件）原样保留且全部通过 | `S-G5-upstream-tests`, `X-G5-1`, `X-DIST-1` |
-| **AC-G6** | 每个 v1 矩阵格在验收报告中有独立记录（通过/失败 + 证据）。 | 覆盖不注水：本矩阵 88 行 1:1，报告逐 AC 记录状态与证据 | `S-MATRIX`, `S-REPORT-integrity`, `S-CONTRACT`, `S-ENV-preflight` |
+| **AC-G6** | 每个 v1 矩阵格在验收报告中有独立记录（通过/失败 + 证据）。 | 覆盖不注水：本矩阵 88 行 1:1，报告逐 AC 记录状态与证据 | `S-MATRIX`, `S-REPORT-integrity`, `S-CONTRACT`, `S-IMPL-CONFORMANCE`, `S-ACCEPTANCE-RECORDS`, `S-ENV-preflight` |
 | **AC-G7** | 新增测试用 skill 与测试用扩展插件（不改核心代码）均能经统一入口生效。 | 扩展入口可用：E1–E7 验证通过，新增插件/场景不改核心 | `R-AC-G7`, `R-AC-E1`, `R-AC-E3` |
 
 ## 4. v2 格（不要求 v1 验收）
@@ -159,7 +159,7 @@
 | `X-G2-1` | AC-G2 | 核心代码与核心 skill 对测试 vault/目录/用户名 canary 0 命中；新增业务用法只新增 skill（`git diff` 为空） | static |
 | `X-G3-1` | AC-G3 | source map 与 §8 矩阵逐格一致；抽查 3 个 ref 可解析；许可证与源仓库一致；每个「新建」格附 ≥2 检索证据 | static+gh-api |
 | `X-G5-1` | AC-G5 | 上游 `tests/` 8 文件与上游 `a0e793f` 逐字节一致（未修改）且 `npm test` 退出码 0 | static+node-test |
-| `X-DIST-1` | AC-G5 | companion `obsidian/dist/obsidian-local-rest-api.js` 与 `obsidian/src/companion.js` 拷贝结果逐字节一致（架构 D1） | static |
+| `X-DIST-1` | AC-G5 | companion `server-plugin/obsidian/dist/obsidian-local-rest-api.js` 与 `server-plugin/obsidian/src/companion.js` 拷贝结果逐字节一致（架构 D1；CI `scripts/ci/companion-dist.mjs`） | static |
 
 ## 6. 静态 / 契约检查
 
@@ -167,12 +167,15 @@
 |---|---|---|---|
 | `S-MATRIX` | AC 1:1 矩阵完整性（PRD §8.2/§9/§10/§7.1 ↔ 矩阵文档 ↔ 报告） | AC-G6 | `tests/acceptance/matrix.test.mjs` |
 | `S-CONTRACT` | 契约不变量：73/73 格覆盖、无 v2 格、op 唯一、§5 ⇄ §8 一致、上游 18 工具注解保留 | AC-G1, AC-G6 | `tests/acceptance/contract.test.mjs` |
+| `S-IMPL-CONFORMANCE` | 实现 ↔ 契约一致性：实现 catalog 81 ops 与契约 §5/§8 逐 op 一致（cells、MCP、mutating、confirmGate、REST）；仅 fork 存在时运行 | AC-G1, AC-G6, AC-O13E | `tests/acceptance/impl-conformance.test.mjs` |
+| `S-IMPL-NEGATIVE` | 实现负向面独立探针：进程内真实路由对 /api/exec、/api/proxy、/exec、/proxy 等 → 40400；capabilities 与 MCP tools/list 无 eval/exec/proxy | AC-O14X, AC-E8, AC-O13E | `tests/acceptance/impl/negative-surface.test.mjs` |
 | `S-G1-admin-plane` | G1：插件核心与 skill 无直连管理面写调用；`lib/admin.js` 白名单无 exec/proxy 且无通用转发 | AC-G1, AC-G4, AC-O14X, AC-E8 | `tests/acceptance/static/scan-g1-admin-plane.mjs` |
 | `S-G2-hardcoding` | G2：核心代码与核心 skill 无测试 vault/目录/用户名硬编码 | AC-G2 | `tests/acceptance/static/scan-g2-hardcoding.mjs` |
 | `S-G3-source-map` | G3：`docs/research/source-map.md` 与 §8 矩阵逐格一致、ref 可解析、许可证一致、新建格 ≥2 检索证据 | AC-G3 | `tests/acceptance/static/check-g3-source-map.mjs` |
-| `S-G4-secret-scan` | G4/G-C：仓库文本 secret scan 0 命中 | AC-G4 | `tests/acceptance/static/secret-scan.mjs` |
+| `S-G4-secret-scan` | G4/G-C：仓库文本 secret scan 0 命中（未改动的上游文件按 sha256 跳过） | AC-G4 | `tests/acceptance/static/secret-scan.mjs` |
 | `S-G5-upstream-tests` | G5：上游 8 测试文件未改动且全部通过；上游 LICENSE/署名原样保留 | AC-G5, AC-E7 | `tests/acceptance/static/check-g5-upstream-tests.mjs` |
 | `S-E1-skill-constraints` | E1：skill 文本不含管理面 URL / 密钥 / 用户硬编码（契约 §9.1） | AC-E1, AC-G1 | `tests/acceptance/static/scan-g1-admin-plane.mjs` |
+| `S-ACCEPTANCE-RECORDS` | CI AC-G6 门禁：`docs/acceptance/v1-acceptance-report.md` 覆盖 74 格（73 v1 + O14-X）并被 `scripts/ci/acceptance-records.mjs` 接受 | AC-G6 | `tests/acceptance/report.test.mjs（调用 scripts/ci/acceptance-records.mjs）` |
 | `S-REPORT-integrity` | 证据约束：报告 AC 集合与矩阵一致；pass/fail 行必须有证据与日期；blocked 行必须有阻塞项 | AC-G6 | `tests/acceptance/report.test.mjs` |
 | `S-ENV-preflight` | 验收环境预检：真实 Ignis + 测试 vault + Multica MCP 是否就绪（只读，不打印密钥） | AC-G6, AC-E5 | `tests/acceptance/runtime/preflight.mjs` |
 

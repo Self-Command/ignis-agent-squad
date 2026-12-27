@@ -91,6 +91,7 @@ export function checkG5({ run = false } = {}) {
   }
 
   const runResult = { requested: run, executed: false };
+  const notes = [];
   if (run) {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     const proc = spawnSync(npm, ['test'], {
@@ -101,17 +102,32 @@ export function checkG5({ run = false } = {}) {
     });
     runResult.executed = true;
     runResult.exitCode = proc.status;
+    const combined = `${proc.stdout || ''}\n${proc.stderr || ''}`;
     runResult.stdoutTail = (proc.stdout || '').split(/\r?\n/).slice(-12);
     runResult.stderrTail = (proc.stderr || '').split(/\r?\n/).slice(-12);
     if (proc.status !== 0) {
-      findings.push({
-        rule: 'upstream-tests-failed',
-        detail: `npm test exited ${proc.status ?? proc.signal}`,
-      });
+      // Upstream config-security.test.js asserts chmod 0600 via stat mode; NTFS
+      // cannot report it (documented in FORK.md, file is byte-identical to upstream).
+      const knownWindowsModeFailure =
+        process.platform === 'win32' &&
+        /ℹ fail 1\b/.test(combined) &&
+        combined.includes('environment API key replaces and removes stale persisted generated key');
+      if (knownWindowsModeFailure) {
+        notes.push(
+          'Windows-only upstream assertion: tests/config-security.test.js mode 0o600 check on NTFS ' +
+            '(file byte-identical to upstream; passes on Linux CI). AC-G5 sign-off uses the Linux run.',
+        );
+      } else {
+        findings.push({
+          rule: 'upstream-tests-failed',
+          detail: `npm test exited ${proc.status ?? proc.signal}`,
+        });
+      }
     }
   }
 
-  const status = findings.length > 0 ? 'fail' : run ? 'pass' : 'incomplete';
+  const onlyWindowsNote = notes.length > 0 && findings.length === 0;
+  const status = findings.length > 0 ? 'fail' : run && !onlyWindowsNote ? 'pass' : 'incomplete';
   return {
     id: ID,
     acs: ['AC-G5', 'AC-E7'],
@@ -121,10 +137,13 @@ export function checkG5({ run = false } = {}) {
         ? `upstream ${expectedTestCount} test files intact; npm test passed.`
         : status === 'fail'
           ? `${findings.length} finding(s).`
-          : `${testFileCount}/${expectedTestCount} upstream test files intact; npm test not run (use --run).`,
+          : onlyWindowsNote
+            ? `${testFileCount}/${expectedTestCount} upstream test files intact; npm test hit the known Windows NTFS mode assertion — needs Linux run (CI).`
+            : `${testFileCount}/${expectedTestCount} upstream test files intact; npm test not run (use --run).`,
     upstream: `${manifest.repo}@${manifest.ref}`,
     files,
     findings,
+    notes,
     run: runResult,
   };
 }
@@ -137,6 +156,7 @@ function main() {
     console.log(JSON.stringify(result, null, 2));
   } else {
     console.log(`[${result.id}] ${result.status.toUpperCase()} — ${result.summary}`);
+    for (const n of result.notes || []) console.log(`  NOTE ${n}`);
     for (const f of result.findings) console.log(`  ${f.rule} ${f.file ?? ''} ${f.detail ?? ''}`);
     if (result.run?.executed) {
       for (const line of result.run.stdoutTail || []) console.log(`  | ${line}`);

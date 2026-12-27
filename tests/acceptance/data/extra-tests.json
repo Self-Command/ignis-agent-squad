@@ -134,7 +134,7 @@
   {
     "id": "X-DIST-1",
     "ac": "AC-G5",
-    "title": "companion `obsidian/dist/obsidian-local-rest-api.js` 与 `obsidian/src/companion.js` 拷贝结果逐字节一致（架构 D1）",
+    "title": "companion `server-plugin/obsidian/dist/obsidian-local-rest-api.js` 与 `server-plugin/obsidian/src/companion.js` 拷贝结果逐字节一致（架构 D1；CI `scripts/ci/companion-dist.mjs`）",
     "method": "static"
   }
 ]
