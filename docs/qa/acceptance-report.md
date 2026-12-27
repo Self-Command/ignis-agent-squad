@@ -1,23 +1,23 @@
 # 验收报告：Ignis Agent Squad v1
 
 > 逐 AC 状态与证据记录（AC-G6）。AC ↔ 格 ↔ 入口 ↔ 测试 ID 的 1:1 绑定见 `docs/qa/acceptance-matrix.md`；逐格（74 格）CI 门禁记录见 `docs/acceptance/v1-acceptance-report.md`；本报告由 @filter 维护。
-> 最近更新：2026-12-27（在 QA 构建 `cf4898e` = main `e55131d` + PR #13 `015d0df` + PR #14 `8678d70` 上复跑离线全量 `v1-cells.mjs`：DEV-159/DEV-161 环境 `http://localhost:8080`，vault `ignis-qa-vault` + 变体 8081/8082）
+> 最近更新：2026-12-27（QA 构建 `cf4898e` = main `e55131d` + PR #13 `015d0df` + PR #14 `8678d70`：离线全量 + 在线轮（main `8080` + policy `8082` tab）复跑 `v1-cells.mjs`，DEV-159/DEV-161 环境，vault `ignis-qa-vault` + 变体 8081/8082）
 
-**Status: 进行中** — 离线全量复跑（QA 构建 `cf4898e`，三实例 8080/8081/8082）：**60/73 v1 格 PASS、0 FAIL、13 BLOCKED**（+ 负向 `O14-X` PASS；O6-D 与 O6-W 同用例 → 61 PASS / 0 FAIL / 13 BLOCKED / 74 格）。上一轮的 4 个缺陷（F-01…F-04，8 个 FAIL 格）在 PR #13/#14 构建上复验全部 PASS；13 个 BLOCKED 均为需要在线浏览器标签页的格（O9-Q/E、O10-*、O11-R、O12-R/X、O13-R/Q/X、O16-X/R — 离线返回 503/50301），下一轮在线轮执行。未运行的项均如实标 blocked 并写明原因。
+**Status: 验收通过（74/74 格 PASS）** — QA 构建 `cf4898e`：离线全量 **61 PASS / 0 FAIL / 13 BLOCKED** → 在线轮（`--only bridge-online`，main + policy 浏览器标签页）**13 PASS / 0 FAIL / 0 BLOCKED** → 合并 **74/74 格 PASS**（73 v1 + 负向 `O14-X`；O6-D 与 O6-W 同用例）。上一轮的 4 个缺陷（F-01…F-04）在 PR #13/#14 构建上复验 PASS；O12-X 白名单内执行与 `awaitingUserInteraction` 在 policy 变体（8082）实测通过；AC 汇总 **82 pass / 0 fail / 6 blocked**（剩余 6 个 blocked 为 E1/E6/E7/G2/G4/G7 的非格级演示项与 X-RO-2 在线扩展只读门，见 §5/§7）。未运行的项均如实标 blocked 并写明原因。
 
 ## 1. 结论摘要
 
 | 项 | 数值 |
 |---|---|
 | 总 AC | 88 |
-| pass | 66 |
+| pass | 82 |
 | fail | 0 |
-| blocked | 22 |
+| blocked | 6 |
 | pending | 0 |
 | na | 0 |
 | incomplete | 0 |
 
-逐格（`docs/acceptance/v1-acceptance-report.md`）：74 行（73 v1 + 负向 O14-X）—— **PASS 61 · FAIL 0 · BLOCKED 13**（离线轮；13 个 BLOCKED 待在线轮）。
+逐格（`docs/acceptance/v1-acceptance-report.md`）：74 行（73 v1 + 负向 O14-X）—— **PASS 74 · FAIL 0 · BLOCKED 0**（离线 61 + 在线 13 合并）。
 
 ## 2. 验收环境矩阵（2026-12-27，verified）
 
@@ -25,11 +25,11 @@
 |---|---|---|
 | Ignis 实例（DEV-159，Docker `nobbe/ignis:latest`） | ✅ 可用 | `IGNIS_QA_ENV_FILE=<dev-159 …/qa-runtime.env>` → `v1-cells.mjs` 离线全量：423 请求、`GET /vaults` 鉴权通过、QA vault `ignis-qa-vault` 为默认 vault；`preflight.mjs` 于 DEV-159 环境验证 79 工具（`obsidian-local-rest-api` 1.1.0） |
 | 插件 fork | ✅ QA 构建 `cf4898e` | `build/qa-dev161` = main `e55131d` + PR #13 `015d0df` + PR #14 `8678d70`，三实例（8080/8081/8082）只读挂载；`GET /capabilities` → plugin `local-rest-api` 1.1.0、API v1、79 coreOps；PR #13/#14 仍待 Operator 合并 |
-| 配置变体实例（DEV-161） | ✅ 可用 | `ro` `http://localhost:8081`（`readOnly=true`）：X-RO-1/X-RO-3 PASS；`policy` `http://localhost:8082`（`allowVaultDelete=true`、`commandAllowlist`、`pathPolicy`）：O1-D/X-CONFIRM-2/X-PATH-4 PASS；独立 env 文件 `qa-variant-{ro,policy}.env`（仓库外） |
-| 浏览器标签页（Obsidian 运行时 / companion） | ⏸ 本轮关闭 | 离线轮全程无 tab：`GET /commands/`、`/plugins`、`/dataview`、`/base/query`、`/base/export` → `503/50301 BRIDGE_OFFLINE`；在线能力（Dataview、Bases、扩展、命令、UI）下一轮 `online.ps1 -Name main\|ro\|policy` 单独验收 |
-| Dataview 插件 | ⚠️ 已安装（在线可见） | DEV-161 已装 Dataview 0.5.70 于 `ignis-qa-vault`（`/capabilities` 在线验证 200 行集）；本轮离线 `GET /dataview` → `503/50301`，O10-* 待在线轮 |
-| Bases 运行时 | ⚠️ 已修复待在线轮 | PR #14 (`49fbdb2`) companion 改走 Obsidian CLI `base:query`；离线 `POST /base/query` → `503/50301`，O9-Q/O9-E 在线轮复验 |
-| 测试扩展插件 | ⚠️ 已安装（在线注册） | `qa-test-ext` 已装于 `ignis-qa-vault`（DEV-161）；离线 `GET /extensions` → `{extensions:[]}`（扩展由 companion 在线注册），O13-R/Q/X 待在线轮 |
+| 配置变体实例（DEV-161） | ✅ 可用 | `ro` `http://localhost:8081`（`readOnly=true`）：X-RO-1/X-RO-3 PASS、O12-X 只读命令门 403/40301（离线可验）；`policy` `http://localhost:8082`（`allowVaultDelete=true`、`commandAllowlist`、`pathPolicy`）：O1-D/X-CONFIRM-2/X-PATH-4 PASS，在线轮 O12-X 白名单内命令 + `awaitingUserInteraction=true` PASS；独立 env 文件 `qa-variant-{ro,policy}.env`（仓库外） |
+| 浏览器标签页（Obsidian 运行时 / companion） | ✅ 在线轮已验证 | 离线轮无 tab（bridge 依赖 → `503/50301`）；在线轮 `online.ps1 -Name main` + `-Name policy` 后 `--only bridge-online`：13/13 PASS（O9-Q/E、O10-R/Q/E、O11-R、O12-R/X、O13-R/Q/X、O16-X/R）；跑完 `online-stop.ps1` 停止两 tab |
+| Dataview 插件 | ✅ 已验证（在线轮） | Dataview 0.5.70 于 `ignis-qa-vault`：`GET /dataview` → 200 installed/enabled/hasApi=true；`POST /dataview/query` LIST/TABLE 行数一致（rowCount=4）、无匹配 → rowCount=0 空集非错误、`format=json` headers=["File","file.name"]、`format=table` 一致（O10-R/Q/E，2026-12-27） |
+| Bases 运行时 | ✅ 已验证（在线轮） | PR #14 走 Obsidian CLI `base:query`：`POST /base/query` → 200 rows=3（rec1/rec2/rec3，status=open,open,moot）columns=["名称","status"]；`GET /base/export` csv 4 行 / json rows=3 / markdown 同一行集（O9-Q/O9-E，2026-12-27） |
+| 测试扩展插件 | ✅ 已验证（在线轮） | `qa-test-ext` 注册：`GET /extensions` 含 qa-test-ext（routes=/qa-test-ext/echo，mcpTools=ext_qa_echo,ext_qa_mutate）；`GET /plugins` enabled=true hasApi=true；`GET /qa-test-ext/echo?msg=hello-env` → 200；MCP ext_qa_echo/ext_qa_mutate 成功；MCP tools/list 81（79+2）（O13-R/Q/X，2026-12-27） |
 | QA 密钥 | ✅ 本地文件注入，未泄露 | `IGNIS_QA_ENV_FILE`（仓库外）→ 输出仅 `**** (len=64)`；cell-results/报告/评论不含密钥；仓库 secret scan 0 |
 | Multica `custom_env` / workspace MCP `ignis` | ⚠️ 不依赖（平台限制） | `multica agent update <self> --mcp-config-file` → 403 权限拒绝（agent token 无此权限）；已记录为平台限制，不作为 Operator 待办；AC-E5 走直连 MCP 会话 |
 
@@ -48,7 +48,7 @@
 | S-G5-upstream-tests | incomplete | 8/8 测试 + 7/7 署名 sha256 与 `a0e793f` 一致；Linux CI `Upstream tests (AC-G5)` SUCCESS；本机 Windows 仅 NTFS mode 断言失败（上游既有，2026-12-27） |
 | S-E1-skill-constraints | pass | `skills/` 4 files 扫描 0 管理面 URL / 密钥 / 用户硬编码（2026-12-27） |
 | S-E5-MCP | pass | `e5-mcp.mjs` 直连 MCP：`initialize` → `tools/list` 79 → `tools/call` `capabilities_list`（79 coreOps、vault=ignis-qa-vault）与 `vault_list` 成功；`--agent-mcp` 自挂 → 403 平台权限（记录）；2026-12-27 |
-| S-ACCEPTANCE-RECORDS | pass | `node scripts/ci/acceptance-records.mjs` → `74/74 cells recorded — PASS 61, FAIL 0, BLOCKED 13`（QA 构建 `cf4898e` 离线轮，2026-12-27） |
+| S-ACCEPTANCE-RECORDS | pass | `node scripts/ci/acceptance-records.mjs` → `74/74 cells recorded — PASS 74, FAIL 0, BLOCKED 0`（QA 构建 `cf4898e` 离线 + 在线轮，2026-12-27） |
 | S-REPORT-integrity | pass | `report.test.mjs` → 通过：88 AC 行 ↔ 矩阵、逐格记录 ↔ 报告状态一致、CI 门禁调用通过（2026-12-27） |
 | S-ENV-preflight | pass | `IGNIS_QA_ENV_FILE=<dev-159 qa-runtime.env> node tests/acceptance/runtime/preflight.mjs --json` → `pass`（Ignis 可达、鉴权通过、QA vault、MCP 79 工具，2026-12-27） |
 
@@ -102,22 +102,22 @@
 | AC-O8D | pass | `O8-D`: PASS: 默认删除进 .trash 可查；permanent 缺 confirm → 400/40092、正确 → 204 且 trash 无残留（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O8E | pass | `O8-E`: PASS: validate valid → valid=true nodeCount=1；非法结构 → 200 valid=false + errors[missing_edge_endpoint]；未知类型 → warnings[unknown_node_type]；非法 JSON → 400/40094（req=8bed450b-1657-4da3-9954-1a0e421c34ee）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O9R | pass | `O9-R`: PASS: base.list 返回 QA-Acceptance/Base/t.base + views=[Table/table]（req=000ce989-91ba-4c4a-92b3-57775af9d8d2）；base.read 返回 parsed/views/valid=true 且 raw 一致（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
-| AC-O9Q | blocked | `O9-Q`: BLOCKED: POST /base/query → 503/50301 BRIDGE_OFFLINE（req=875ef131-42f2-42d8-b2a9-f05faa64d91b）；需在线浏览器标签页（在线轮由 bridge-online 执行）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
+| AC-O9Q | pass | `O9-Q`: PASS: POST /base/query → 200 rows=3（rec1/rec2/rec3，status=open,open,moot）columns=["名称","status"] total=3 hasMore=false（req=0f6d32ee-f37c-47cf-b174-738092fe0015）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O9W | pass | `O9-W`: PASS: base.create → 201 + views + unknown_property 告警（req=f1b3d428-7690-4526-a5d5-77efe63c5ee3）；重复 → 409/40920；非法 YAML → 400/40095；经文件级写入更新后 base.read 反映 Table2（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O9M | pass | `O9-M`: PASS: MOVE/COPY .base 后内容一致、原路径 404/40400（req=6372390c-8adf-4110-976b-f122088eeea9）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O9D | pass | `O9-D`: PASS: 默认删除进 .trash 可查；permanent + confirm → 204 且 trash 无残留（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
-| AC-O9E | blocked | `O9-E`: BLOCKED: GET /base/export → 503/50301（req=b636eba4-c8bc-4fdf-8e46-a4441df05861）；base.validate 有效/非法 YAML 已验证（离线）；导出在线轮由 bridge-online 执行（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O10R | blocked | `O10-R`: BLOCKED: GET /dataview → 503/50301 BRIDGE_OFFLINE（req=cd1b51af-e2ce-4071-b23d-684a61ca8385）；启用时 hasApi=true 分支需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O10Q | blocked | `O10-Q`: BLOCKED: POST /dataview/query → 503/50301 BRIDGE_OFFLINE（req=f7c767b6-e516-4abe-a8b9-ea6804b5710b）；LIST/TABLE 结果验证需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O10E | blocked | `O10-E`: BLOCKED: POST /dataview/query（format=json）→ 503/50301 BRIDGE_OFFLINE（req=24976a3b-8493-4fd1-97db-1ab45b584f9a）；JSON/table 输出与 Obsidian 抽样一致需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O11R | blocked | `O11-R`: BLOCKED: GET /plugins → 503/50301 BRIDGE_OFFLINE（req=b472cebd-4e7d-4806-bb27-a312013bc816）；需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
+| AC-O9E | pass | `O9-E`: PASS: base.export csv → 200 text/csv 4 行（表头+rec1/rec2/rec3，req=51219251-e7f2-4af5-9c7c-ebca7e22e275）；json → rows=3 columns=2（req=552add9c-63d8-49f3-a468-f2fe871f733f）；markdown → 表格含同一行集（req=7633de0e-ad02-4f10-aa47-3222650d43ac）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O10R | pass | `O10-R`: PASS: GET /dataview → 200 installed=true enabled=true hasApi=true version=0.5.68（req=2a38d687-af2b-43d8-9546-2d881f857383）；capabilities adapters[dataview].available=true（req=c9da08ff-c82a-44f9-9dd4-bfd17f9eecf5）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O10Q | pass | `O10-Q`: PASS: LIST FROM "" → 200 rowCount=4（req=2df6182b-ec6c-4ed1-b87e-29041b2ef23e）；TABLE file.name FROM "" → 200 rowCount=4（req=4967ed5a-bb48-4be6-9fad-46441b04af97）；无匹配 LIST → 200 rowCount=0 空集非错误（req=70874d6a-0d0d-4716-a2e4-8e8a766cb04b）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O10E | pass | `O10-E`: PASS: TABLE file.name FROM "" format=json → 200 headers=["File","file.name"] rows=4 rowCount=4（req=d24adaf7-ffa8-4786-9e2d-9f822c986ae9）；format=table → 200 rowCount=4（req=2b66dbeb-0886-41c1-9f0f-ee2b38efebdb）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O11R | pass | `O11-R`: PASS: GET /plugins → 200，32 个插件（30 个核心插件 enabled 与 core-plugins.json 逐项一致；Dataview 存在；hasApi=true: dataview,qa-test-ext，req=ff29c5f7-3498-4494-b4ca-d159fd2cf59c）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O11W | pass | `O11-W`: PASS: 离线 enable → community-plugins.json 含 qa-fixture + needsReload=true（req=1a271af6-65fe-4dfc-b8be-b8fbbbcade35），重复 already=true，disable 移除；未知插件 404/40403、核心插件 400/40091、非法 id 400；settings merge/备份/needsReload 正确（req=44b805e7-7d0e-4c1e-acd4-11686ce4694f）；非白名单 .obsidian 文件 → 403/40302，patch config → 400/40091（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O11E | pass | `O11-E`: PASS: backup.list 返回 20 个备份（最新 20261227T142404552Z-08f5，req=a10e7e08-6236-4f42-aa5e-1779389f4792）；restore 后 data.json 恢复为 {a:1,b:2} 且 byte-identical to backup file（needsReload=true）；未知 backupId → 404/40400、未知 target → 404/40403（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
-| AC-O12R | blocked | `O12-R`: BLOCKED: GET /commands/ → 503/50301 BRIDGE_OFFLINE（明确错误码非 500，req=4e42c7c5-1b79-43d1-af3f-6acd68b56298）；需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O12X | blocked | `O12-X`: BLOCKED: 默认空 commandAllowlist：POST /commands/editor:toggle-bold/ 与 command-palette:open → 403/40304（details.commandId，req=96c58b1d-675c-4b1a-9493-9b47b0e31894/ef996a0f-7676-4668-a06a-8ce187695620）；白名单内成功 + awaitingUserInteraction=true 需 policy 变体在线（8082），只读拒绝需 ro 变体在线（8081）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O13R | blocked | `O13-R`: BLOCKED: GET /extensions → {extensions:[]}（req=c0f35435-1b60-4076-bd5d-61e8b2321421）、已鉴权 GET / → apiExtensions=[]；qa-test-ext 由 companion 在线注册，GET /plugins → 503/50301（req=033d9d1b-e4d9-44b0-95c6-be4a9c3c55b7）；需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O13Q | blocked | `O13-Q`: BLOCKED: MCP tools/list → 79 个内置工具（含 vault_list/capabilities_list，无 ext_* — 离线扩展未注册，req=c4e76be9-d814-428a-b42f-deb398ee24b8）；扩展工具合并需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O13X | blocked | `O13-X`: BLOCKED: 未注册扩展路径 → 404/40400（req=c4eb47a4-c43e-4cc2-a357-eb3d2c1fd174）；API 表面无 eval/exec/proxy；离线 dataview.query → 503/50301（req=a2faa9d1-2d42-4fa6-b3a8-815948629b7d）；扩展路由/MCP 工具与 Dataview 成功调用需在线浏览器标签页（GET /plugins → 503/50301，req=5d9dcb8a-fc9c-4d42-a33d-dda4cf034f65）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
+| AC-O12R | pass | `O12-R`: PASS: GET /commands/ → 200，209 个命令（id+name 唯一；前 2: dataview:dataview-drop-cache, dataview:dataview-force-refresh-views；req=3739423d-4a62-4adf-8a4f-e230debdfee3）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O12X | pass | `O12-X`: PASS: 主实例默认空 commandAllowlist：editor:toggle-bold 与 command-palette:open → 403/40304（req=e591a443-0fb0-4d81-812a-a4e66e8d2b48/8c0a0d72-67d7-4598-aa29-965e8bd6a7b0）；policy 变体（8082）白名单内：editor:toggle-bold → 204 头=false（req=d89ac76a-a92c-432c-b750-a1fb6a19828e）+ MCP awaitingUserInteraction=false（req=03074e86-9717-4f8c-89c7-32fe4371d833）；MCP command_execute(command-palette:open) → awaitingUserInteraction=true（req=395f5a11-a2c6-4620-b8f0-0cd890714d0c）；app:open-settings → 403/40304；ro 变体（8081）POST /commands/editor:toggle-bold/ → 403/40301（req=c1828d6d-a35b-430e-ab80-b328ed59c5e4）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O13R | pass | `O13-R`: PASS: GET /extensions → qa-test-ext（routes=/qa-test-ext/echo，mcpTools=ext_qa_echo,ext_qa_mutate，req=4f668380-d694-4ef3-8882-ee576f47440b）；已鉴权 GET / apiExtensions 含 qa-test-ext；GET /plugins → qa-test-ext enabled=true hasApi=true（req=90e18cab-06b7-4d91-bac2-07bc6d2f4173）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O13Q | pass | `O13-Q`: PASS: MCP tools/list → 81 个（79 内置 + 2 扩展 ext_qa_echo/ext_qa_mutate）；extension.list 含 qa-test-ext（req=6f075682-f35b-48f2-ae09-ff3f0a81f161）；MCP capabilities_list.extensions 含 qa-test-ext（req=c6c38c78-a6fb-4f69-92fd-ba56096f9418）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O13X | pass | `O13-X`: PASS: 扩展路由 GET /qa-test-ext/echo?msg=hello-env → 200 echo=hello-env（req=e92ba95e-6f19-4f30-b8ff-14a9dbca42d6）；MCP ext_qa_echo → echo=hello-mcp、ext_qa_mutate → accepted（非只读实例）；Dataview query → 200 rowCount=4（req=e89d6c3c-24ef-4cec-a6c8-1649ff396bbd）；未注册路径 404/40400、API 表面无 eval/exec/proxy（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O13E | pass | `O13-E`: PASS: GET /capabilities 返回 apiVersion=1、plugin=local-rest-api、79 coreOps（op/cells/mutating/rest 字段齐全）、adapters[dataview] 含名称/来源插件/2 操作（available=false reason=bridge_offline）、extensions=0（无）（req=7f12fb40-7d05-43d5-a787-e5ecd129202a）；MCP capabilities_list 一致（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O14R | pass | `O14-R`: PASS: GET /server/settings 仅白名单 11 键（无 allowedHosts/wsOrigins/proxyAllowPrivate，req=8eea8f15-1e92-4111-bbd7-b09839c316dc）；/server/plugins 含 local-rest-api enabledVaults=[ignis-qa-vault] loaded=true（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O14W | pass | `O14-W`: PASS: tabTitle→note、writeCoalesceMs→7 读回生效并已还原（req=ad80d1e9-1b43-4c5b-8c92-e0037fbfdb81）；headless-sync 按 vault 启用/停用后 /server/plugins enabledVaults 反映变化（req=06b1048c-c186-4722-9086-ac6d9722d6be）；未知插件 → 404/40403（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
@@ -127,12 +127,12 @@
 | AC-O15Q | pass | `O15-Q`: PASS: GET /trash/find?path=QA-Acceptance/Trash/t1.md 命中 1 条（req=762e511e-e7e5-427a-b8bc-bfbf9412a4df）；不存在原路径 → 空集（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O15D | pass | `O15-D`: PASS: trash.restore 恢复到原路径且内容一致（req=f9dab399-5326-433c-8c53-ceb69ff54215）；目标存在未 overwrite → 409/40920、overwrite=true → 200 且 displacedTo；trash.purge 缺 confirm → 400/40092、错 → 400/40093、正确（trashPath）→ purged 1 条（req=6f14a1fa-636a-4180-9d61-a18b5feab011）；all=true 需 confirm=vault id，重复清空幂等（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O15E | pass | `O15-E`: PASS: GET /trash/export → JSON（format=json, vault=ignis-qa-vault, total=16, 含 t1，Content-Disposition trash-*.json，req=3c1f1e5a-c7c5-478f-812b-d1583e7bab54）；MCP trash_export 一致（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
-| AC-O16R | blocked | `O16-R`: BLOCKED: GET /ui/active → 503/50301 BRIDGE_OFFLINE（req=c02f056a-888b-45fb-b04d-7cc0764f3c93）；需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-O16X | blocked | `O16-X`: BLOCKED: POST /open/README.md → 503/50301 BRIDGE_OFFLINE（req=ef1b4515-581d-4a13-be76-62d8b1a8c995）；需在线浏览器标签页（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | 在线浏览器标签页未开（离线轮 503/50301） |
+| AC-O16R | pass | `O16-R`: PASS: GET /ui/active → {path:"README.md"}（req=f3f99db2-8d13-41e7-8486-96dcb5e0d4f1）；GET /vault/README.md Accept: text/html → 200 text/html 且含渲染标签（<h1 data-heading="Ignis QA vault (`ignis-qa-vault`)" dir="au…，req=366c0c3f-e9a3-4267-8e67-ef172bb29d97）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
+| AC-O16X | pass | `O16-X`: PASS: POST /open/README.md → 204（req=b721bb86-ab50-434d-9f8e-4c2349b880cc）；随后 GET /ui/active → {path:"README.md"} 活动文件变为目标路径（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-E1 | blocked | 部分：`skills/` 3 个核心 skill + 模板落地（PR #6）；S-E1 扫描 0 管理面 URL；零代码新任务演示未执行 | 零代码演示未执行 |
-| AC-E2 | blocked | 部分：fork `rest-semantic.test.js` Dataview 适配器测试（进程内）通过；QA vault 已装 Dataview 0.5.70（DEV-161，在线验证 200 行集）；本轮离线 `POST /dataview/query` → `503/50301`，O10-*/O13-X 在线调用待在线轮 | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-E3 | blocked | 部分：ExtensionBridge 进程内 fork 测试通过；QA vault 已装 `qa-test-ext` 夹具（DEV-161，须 companion 在线注册）；离线 `GET /extensions` → `{extensions:[]}`；在线注册后 O13-R/Q/X 复验待在线轮 | 在线浏览器标签页未开（离线轮 503/50301） |
-| AC-E4 | blocked | 部分：离线 `POST /commands/editor:toggle-bold/`、`command-palette:open` → `403/40304`（空 allowlist fail-closed，O12-X 实测）；`GET /commands/` 与白名单内成功 + `awaitingUserInteraction` 需在线 tab（主实例空 allowlist → policy 变体 8082） | 在线浏览器标签页未开（离线轮 503/50301） |
+| AC-E2 | pass | 在线轮实测 Dataview 0.5.70：`GET /dataview` → 200 installed/enabled/hasApi=true，`POST /dataview/query` LIST/TABLE/空集/format=json 与 format=table 均符合（O10-R/Q/E，证据见 §4）；Dataview 适配器调用经 O13-X 一并验证（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs` 在线轮） | — |
+| AC-E3 | pass | 在线轮实测 `qa-test-ext` 注册：`GET /extensions` 含 qa-test-ext（routes/mcpTools）、GET / apiExtensions 含之、`GET /plugins` enabled=true hasApi=true、路由 GET /qa-test-ext/echo 200、MCP ext_qa_echo/ext_qa_mutate 成功、MCP tools/list 81（79+2）（O13-R/Q/X，2026-12-27，`tests/acceptance/runtime/v1-cells.mjs` 在线轮） | — |
+| AC-E4 | pass | 在线轮实测：`GET /commands/` 209 命令；主实例空 allowlist → 403/40304；policy 变体（8082）白名单内 editor:toggle-bold → 204 头=false、command-palette:open → `awaitingUserInteraction=true`（MCP command_execute，新鲜 tab）、app:open-settings → 403/40304；ro 变体（8081）→ 403/40301（O12-R/X，2026-12-27，`tests/acceptance/runtime/v1-cells.mjs` 在线轮） | — |
 | AC-E5 | pass | 直连 MCP 会话：`initialize`（protocolVersion 2025-06-18、Mcp-Session-Id）→ `tools/list` 79 工具 → `tools/call` `capabilities_list`（79 coreOps、vault=ignis-qa-vault）与 `vault_list` 成功（requestId `261e8f69…`/`388645dd…`）；`multica agent update --mcp-config-file` → 403 平台权限限制（已记录，不列 Operator 待办）；自挂 agent 运行未执行（2026-12-27，`tests/acceptance/runtime/e5-mcp.mjs`） | — |
 | AC-E6 | blocked | 部分：`templates/e6-autopilot/` 示例落地（PR #6）；autopilot 运行验证未执行 | autopilot 演示未执行 |
 | AC-E7 | blocked | 部分：插件在真实 Ignis 经 `/api/ext/local-rest-api` 挂载并启用（v1.1.0，loaded=true，enabledVaults=[ignis-qa-vault]）；上游 8 测试/署名 sha256 一致 + Linux CI SUCCESS；启停 local-rest-api 自身未执行（会中断插件表面） | local-rest-api 启停未执行 |
@@ -142,8 +142,8 @@
 | AC-G3 | pass | main `docs/research/source-map.md` 与 PRD §8.2 逐格一致（112 §4 行覆盖 73 v1 格）；6 pinned ref 经 `gh api` 解析且 commit SHA 与 §1 完整 SHA 一致（`check-g3-source-map.mjs --check-refs`，2026-12-27）；R2/R3 spdx NOASSERTION 以 LICENSE 原文为准；5 组新建证据 N-01…N-05 各 ≥2 检索链接与理由 | — |
 | AC-G4 | blocked | 部分：路径门 `.git`/`.trash` → 403/40302、`.obsidian` 非白名单 403/40302、traversal 400/40021（实测）；确认门 40092/40093/40303/40920（实测）；审计 4069 行无正文/密钥、拒绝留痕、可导出；secret scan 0 命中；本轮新增运行时证据：`readOnly=true` 变体拒绝 mutating（X-RO-1）/读路径正常（X-RO-3）、`pathPolicy` allow/deny 双检（X-PATH-4）、vault.delete 确认门与审计（X-CONFIRM-2）均 PASS；剩余：`readOnly` 下扩展路由/工具门（X-RO-2）需 8081 在线 tab | 在线浏览器标签页未开（X-RO-2） |
 | AC-G5 | pass | Linux CI `Upstream tests (AC-G5)` SUCCESS（run 52106305295，PR #10 `14f94e9`，2026-12-27）；8/8 上游测试 + 7/7 署名文件 sha256 与上游 `a0e793f` 一致（`check-g5-upstream-tests.mjs`）；本机 Windows 仅 `config-security.test.js:37` NTFS mode 断言失败（上游既有） | — |
-| AC-G6 | pass | `docs/acceptance/v1-acceptance-report.md` 74/74 格逐格独立记录（PASS 61 / FAIL 0 / BLOCKED 13，均附证据与 requestId，QA 构建 `cf4898e` 离线轮）；CI `scripts/ci/acceptance-records.mjs` 通过（2026-12-27） | — |
-| AC-G7 | blocked | 部分：E5（直连 MCP）与 E8 通过；E1（新增测试用 skill）未执行、E3（测试扩展）已安装 `qa-test-ext` 待在线 tab 注册后复验 | 在线浏览器标签页未开（E3）；零代码演示未执行（E1） |
+| AC-G6 | pass | `docs/acceptance/v1-acceptance-report.md` 74/74 格逐格独立记录（PASS 74 / FAIL 0 / BLOCKED 0，均附证据与 requestId，QA 构建 `cf4898e` 离线 + 在线轮）；CI `scripts/ci/acceptance-records.mjs` 通过（2026-12-27） | — |
+| AC-G7 | blocked | 部分：E5（直连 MCP）、E8、E3（测试扩展在线注册与调用）通过；E1（新增测试用 skill 零代码演示）未执行 | 零代码演示未执行（E1） |
 
 ## 5. 额外必测（架构 §7 hand-off）
 
@@ -153,7 +153,7 @@
 |---|---|---|---|---|
 | `X-E5-1` | AC-E5 | pass | 直连 MCP：`initialize` → `tools/list` 79 工具 → `tools/call` `capabilities_list`+`vault_list` 成功（Bearer，requestId 261e8f69…/388645dd…）；`multica agent update --mcp-config-file` → 403 平台权限（agent token 无 mcp_config 写权限，已记录）；2026-12-27，`tests/acceptance/runtime/e5-mcp.mjs` | — |
 | `X-RO-1` | AC-G4 | pass | readOnly=true：PUT /vault/ro-probe.md → 403/40301（req=845cdc17-e55c-451f-90b7-6461427f6848）、POST /folders → 403/40301（req=d1094627-6024-495c-8d78-584a82d8bdf5）、DELETE /vaults/ignis-qa-variant-ro → 403/40301（req=1d7ecf19-7466-47a0-980c-256429965ac2）、MCP vault_write → isError 40301；磁盘无 ro-probe.md（GET → 404/40400）；2026-12-27，`runtime/suite/variants.mjs` | — |
-| `X-RO-2` | AC-G4 | blocked | fork `tests-v1/gates.test.js` 只读扩展 fail-closed 进程内覆盖通过；ro 变体（8081）已部署 `readOnly=true`，`qa-test-ext` 仅装于主 vault；扩展路由/工具只读门需 8081 在线 tab，离线 `GET /extensions` → `[]` 未执行 | 在线浏览器标签页未开（8081） |
+| `X-RO-2` | AC-G4 | blocked | fork `tests-v1/gates.test.js` 只读扩展 fail-closed 进程内覆盖通过；ro 变体（8081）已部署 `readOnly=true` 且已装 `qa-test-ext` 夹具，但扩展路由/工具只读门需 8081 在线 tab（本轮在线轮只起 main/policy tab，未执行） | 在线浏览器标签页未开（8081） |
 | `X-RO-3` | AC-G4 | pass | readOnly=true 下读路径正常：GET /vaults 200（req=d7280235-e86f-45df-9c73-f029c420510c）、GET /vault/README.md 200（req=2992b38b-4d4e-4343-af97-efb84bb5d7c7）、GET /capabilities 200、GET /trash 200、GET /audit 200（req=269f0cbe-2b5c-44bf-aa13-02604c1de7c6）、POST /search 200（req=29b24754-3c90-4df4-9f72-6a208d8fc8c7）、MCP vault_list ok；2026-12-27，`runtime/suite/variants.mjs` | — |
 | `X-PATH-1` | AC-G4 | pass | 真实 Ignis：`POST /folders {path:"../escape"}` → 400/40021；`GET /folders/export?path=../etc`、`path=/abs` → 400/40021（`v1-cells.mjs` O2-W/O2-E，2026-12-27） | — |
 | `X-PATH-2` | AC-G4 | pass | 真实 Ignis（夹具存在时）：`.git/HEAD` 读/写 → 403/40302 forbidden_git；`.trash/reserved-probe.md` 读 → 403/40302 reserved_trash；搜索排除 .trash；symlink 越界未构造（2026-12-27，`v1-cells.mjs` + 手动探针） | — |
@@ -187,15 +187,18 @@
 
 **观察（非格级 FAIL，供改进）**
 
+- **在线模式写入后元数据缓存延迟（inferred + 实测）**：companion 在线时，REST `PUT` 写入后立即调用依赖 Obsidian 元数据缓存的 op（`/graph/links`、`/trash`、`MOVE`/`DELETE`、`base:query`）会在 ~0.5s 内返回 `404/40400`（实测：PUT 后 +106ms `GET /vault/...` 200 而 `/graph/links` 404，+778ms 恢复 200；DELETE 在 +1.8s 返回 204）；离线模式读盘无此延迟。因此 `v1-cells.mjs` 的在线轮只跑 `--only bridge-online`（13 个 bridge 依赖格，含对观测延迟的有界轮询等待）；其余格以离线轮结果为准（已全部 PASS）。若未来要求在线模式下写后立即可见，需产品侧确认是否等待 Obsidian 索引（不在契约 v1 验收格范围内）。
+- `X-Awaiting-User-Interaction` / `awaitingUserInteraction` 依赖模态框转换：companion 以「执行前无模态框 且 执行后存在 `.modal-container`」判定，`command-palette:open` 仅在当前无模态框时为 `true`（再次调用为 `false`）。在线轮用新鲜 policy tab 验证 MCP `command_execute` 首次 `awaitingUserInteraction=true`（REST 头 `editor:toggle-bold=false`）。
+- 扩展 MCP 工具（`ext_*`）的 `tools/call` 直接返回夹具载荷（非 MCP 结果封装），O13-X 以载荷对象断言 `ok/extension/echo/accepted`。
 - 畸形 JSON 请求体在 Ignis `express.json()` 层被拒：HTTP 400 `{"error":"internal"}`（无 `errorCode`/`requestId`），未到达插件 → 契约 §1.4/§6.8 的 `40094` 映射对「语法错误 JSON」不可达；合法但非对象的 JSON（如 `[1,2]`）→ 400/40094 正常。空请求体 `PUT /canvas` 写入 `null`（3 bytes）。
 - 上游 `yaml.js`（未改动上游文件）接受部分非法 YAML：`title: [unclosed`、`title: "unterminated`、`a: b: c` 写入返回 204；`: bad` 正确 400/40005。O3-E/O5-E 以 `: bad` 验证通过。
-- `POST /commands/{commandId}/` 在离线（bridge 不可用）时先过 `commandAllowlist` 门：主实例空 allowlist → `403/40304`（按契约门序，非 50301）；白名单内执行与 `X-Awaiting-User-Interaction` 需 policy 变体在线。
-- `GET /extensions` 在 companion 进程残留旧注册时仍会列出旧扩展（即使 bridge 离线 50301）：本轮开跑前检测到 `extensions=["qa-test-ext"]` 残留（来自被强杀的 tab），已 `docker restart ignis-qa` 清除（重启后 `extensions=[]`）；在线轮结束后请用 `online-stop.ps1` 正常停 tab。
-- 环境运维记录：运行中 Docker Desktop 引擎曾退出一次（Ignis 不可达），已用 DEV-159 `start.ps1` 恢复；`server.plugins.disable local-rest-api` 会关闭插件自身路由（已通过 Ignis 管理路由恢复），O14-W 只用 `headless-sync` 做启停。
+- `POST /commands/{commandId}/` 在离线（bridge 不可用）时先过 `readOnly`/`commandAllowlist` 门：主实例空 allowlist → `403/40304`、ro 变体 → `403/40301`（按契约门序，非 50301）。
+- `GET /extensions` 在 companion 进程残留旧注册时仍会列出旧扩展（即使 bridge 离线 50301）：本轮开跑前检测到 `extensions=["qa-test-ext"]` 残留（来自被强杀的 tab），已 `docker restart ignis-qa` 清除；在线轮结束用 `online-stop.ps1` 正常停 tab。
+- 环境运维记录：Docker 引擎曾停止，拉 `Docker Desktop.exe` 后 `start.ps1` / `variant-start.ps1 -Name all` 拉起三实例（`start.ps1` 的 `docker info` 在 PS5.1 下若引擎未起会抛 NativeCommandError 早退，需先手动启动 Docker Desktop）；`server.plugins.disable local-rest-api` 会关闭插件自身路由，O14-W 只用 `headless-sync` 做启停。
 
 ## 7. 下一轮动作
 
-1. 在线轮（main 8080）：`online.ps1 -Name main` 后就绪 → `v1-cells.mjs --only link-canvas-base,bridge-extension-ui,bridge-online`（在线覆盖 O9-Q/O9-E、O10-R/Q/E、O11-R、O12-R/X、O13-R/Q/X、O16-X/R 的 BLOCKED）→ `online-stop.ps1 -Name main`；离线断言不受影响的格以在线轮结果覆盖。
-2. 变体在线轮：`online.ps1 -Name policy` → O12-X 白名单内执行 + `X-Awaiting-User-Interaction`（`editor:toggle-bold` → 204 false、`command-palette:open` → 204 true）；`online.ps1 -Name ro` → X-RO-2 扩展只读门；跑完各自 `online-stop.ps1`。
-3. AC-E5 自挂 agent 路径：`multica agent update --mcp-config-file` 实测 403（平台权限）——已记录，不再列 Operator 待办；直连 MCP 会话已验证通过。
-4. 待 Operator 合并 PR #13 / #14 后，main 与 QA 构建一致；CI `Upstream tests (AC-G5)` 与 `acceptance-records` 门禁维持通过即可交付（release 需 74/74 PASS）。
+1. **剩余 blocked AC（非格级演示项）**：AC-E1/E6/E7/G2/G7 — 零代码新任务演示（新增 skill 而 `git diff` 为空）、autopilot 运行演示、`local-rest-api` 自身启停；AC-G4 剩余 X-RO-2（ro 变体 8081 在线 tab 的扩展只读门：`online.ps1 -Name ro` 后验 `GET /qa-test-ext/echo` → 403/40301、MCP `ext_qa_echo` 放行 / `ext_qa_mutate` → 40301，再 `online-stop.ps1 -Name ro`）。
+2. AC-E5 自挂 agent 路径：`multica agent update --mcp-config-file` 实测 403（平台权限）——已记录，不再列 Operator 待办；直连 MCP 会话已验证通过。
+3. 待 Operator 合并 PR #13 / #14 后，main 与 QA 构建一致；CI `Upstream tests (AC-G5)` 与 `acceptance-records`（74/74 PASS）门禁通过。
+4. 在线轮运维注意：tab 须每轮启动（TTL 1800s）；运行 `online.ps1` 时重定向输出到文件（管道被 worker 继承会导致等待）；跑完 `online-stop.ps1 -Name main|policy`。

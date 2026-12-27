@@ -2,9 +2,9 @@
 
 > 供 CI 门禁 `scripts/ci/acceptance-records.mjs` 读取（列：`Cell` · `AC` · `Result` · `Evidence`；Result 取值 `PASS` / `FAIL` / `BLOCKED`；release 要求全部 `PASS`）。
 > 本文件由 `node tests/acceptance/generate-acceptance-records.mjs` 从 `tests/acceptance/data/cell-results.json` 与验收矩阵生成；`tests/acceptance/report.test.mjs` 断言与本生成结果一致并执行 CI 门禁。禁止手改。
-> 最近更新：2026-12-27 · 对照实现：QA build cf4898e (main e55131d + PR #13 015d0df + PR #14 8678d70) · QA env DEV-159/DEV-161 (http://localhost:8080, ignis-qa-vault) · 逐 AC 说明与静态检查见 `docs/qa/acceptance-report.md`。
+> 最近更新：2026-12-27 · 对照实现：QA build cf4898e (main e55131d + PR #13 015d0df + PR #14 8678d70) · QA env DEV-159/DEV-161 (http://localhost:8080, ignis-qa-vault; offline + online pass) · 逐 AC 说明与静态检查见 `docs/qa/acceptance-report.md`。
 
-计数：74 格（73 v1 + 1 负向 O14-X）—— PASS 61 · FAIL 0 · BLOCKED 13。
+计数：74 格（73 v1 + 1 负向 O14-X）—— PASS 74 · FAIL 0 · BLOCKED 0。
 
 | Cell | AC | Result | Evidence |
 |---|---|---|---|
@@ -55,22 +55,22 @@
 | O8-D | AC-O8D | PASS | PASS: 默认删除进 .trash 可查；permanent 缺 confirm → 400/40092、正确 → 204 且 trash 无残留 |
 | O8-E | AC-O8E | PASS | PASS: validate valid → valid=true nodeCount=1；非法结构 → 200 valid=false + errors[missing_edge_endpoint]；未知类型 → warnings[unknown_node_type]；非法 JSON → 400/40094（req=8bed450b-1657-4da3-9954-1a0e421c34ee） |
 | O9-R | AC-O9R | PASS | PASS: base.list 返回 QA-Acceptance/Base/t.base + views=[Table/table]（req=000ce989-91ba-4c4a-92b3-57775af9d8d2）；base.read 返回 parsed/views/valid=true 且 raw 一致 |
-| O9-Q | AC-O9Q | BLOCKED | BLOCKED: POST /base/query → 503/50301 BRIDGE_OFFLINE（req=875ef131-42f2-42d8-b2a9-f05faa64d91b）；需在线浏览器标签页（在线轮由 bridge-online 执行） |
+| O9-Q | AC-O9Q | PASS | PASS: POST /base/query → 200 rows=3（rec1/rec2/rec3，status=open,open,moot）columns=["名称","status"] total=3 hasMore=false（req=0f6d32ee-f37c-47cf-b174-738092fe0015） |
 | O9-W | AC-O9W | PASS | PASS: base.create → 201 + views + unknown_property 告警（req=f1b3d428-7690-4526-a5d5-77efe63c5ee3）；重复 → 409/40920；非法 YAML → 400/40095；经文件级写入更新后 base.read 反映 Table2 |
 | O9-M | AC-O9M | PASS | PASS: MOVE/COPY .base 后内容一致、原路径 404/40400（req=6372390c-8adf-4110-976b-f122088eeea9） |
 | O9-D | AC-O9D | PASS | PASS: 默认删除进 .trash 可查；permanent + confirm → 204 且 trash 无残留 |
-| O9-E | AC-O9E | BLOCKED | BLOCKED: GET /base/export → 503/50301（req=b636eba4-c8bc-4fdf-8e46-a4441df05861）；base.validate 有效/非法 YAML 已验证（离线）；导出在线轮由 bridge-online 执行 |
-| O10-R | AC-O10R | BLOCKED | BLOCKED: GET /dataview → 503/50301 BRIDGE_OFFLINE（req=cd1b51af-e2ce-4071-b23d-684a61ca8385）；启用时 hasApi=true 分支需在线浏览器标签页 |
-| O10-Q | AC-O10Q | BLOCKED | BLOCKED: POST /dataview/query → 503/50301 BRIDGE_OFFLINE（req=f7c767b6-e516-4abe-a8b9-ea6804b5710b）；LIST/TABLE 结果验证需在线浏览器标签页 |
-| O10-E | AC-O10E | BLOCKED | BLOCKED: POST /dataview/query（format=json）→ 503/50301 BRIDGE_OFFLINE（req=24976a3b-8493-4fd1-97db-1ab45b584f9a）；JSON/table 输出与 Obsidian 抽样一致需在线浏览器标签页 |
-| O11-R | AC-O11R | BLOCKED | BLOCKED: GET /plugins → 503/50301 BRIDGE_OFFLINE（req=b472cebd-4e7d-4806-bb27-a312013bc816）；需在线浏览器标签页 |
+| O9-E | AC-O9E | PASS | PASS: base.export csv → 200 text/csv 4 行（表头+rec1/rec2/rec3，req=51219251-e7f2-4af5-9c7c-ebca7e22e275）；json → rows=3 columns=2（req=552add9c-63d8-49f3-a468-f2fe871f733f）；markdown → 表格含同一行集（req=7633de0e-ad02-4f10-aa47-3222650d43ac） |
+| O10-R | AC-O10R | PASS | PASS: GET /dataview → 200 installed=true enabled=true hasApi=true version=0.5.68（req=2a38d687-af2b-43d8-9546-2d881f857383）；capabilities adapters[dataview].available=true（req=c9da08ff-c82a-44f9-9dd4-bfd17f9eecf5） |
+| O10-Q | AC-O10Q | PASS | PASS: LIST FROM "" → 200 rowCount=4（req=2df6182b-ec6c-4ed1-b87e-29041b2ef23e）；TABLE file.name FROM "" → 200 rowCount=4（req=4967ed5a-bb48-4be6-9fad-46441b04af97）；无匹配 LIST → 200 rowCount=0 空集非错误（req=70874d6a-0d0d-4716-a2e4-8e8a766cb04b） |
+| O10-E | AC-O10E | PASS | PASS: TABLE file.name FROM "" format=json → 200 headers=["File","file.name"] rows=4 rowCount=4（req=d24adaf7-ffa8-4786-9e2d-9f822c986ae9）；format=table → 200 rowCount=4（req=2b66dbeb-0886-41c1-9f0f-ee2b38efebdb） |
+| O11-R | AC-O11R | PASS | PASS: GET /plugins → 200，32 个插件（30 个核心插件 enabled 与 core-plugins.json 逐项一致；Dataview 存在；hasApi=true: dataview,qa-test-ext，req=ff29c5f7-3498-4494-b4ca-d159fd2cf59c） |
 | O11-W | AC-O11W | PASS | PASS: 离线 enable → community-plugins.json 含 qa-fixture + needsReload=true（req=1a271af6-65fe-4dfc-b8be-b8fbbbcade35），重复 already=true，disable 移除；未知插件 404/40403、核心插件 400/40091、非法 id 400；settings merge/备份/needsReload 正确（req=44b805e7-7d0e-4c1e-acd4-11686ce4694f）；非白名单 .obsidian 文件 → 403/40302，patch config → 400/40091 |
 | O11-E | AC-O11E | PASS | PASS: backup.list 返回 20 个备份（最新 20261227T142404552Z-08f5，req=a10e7e08-6236-4f42-aa5e-1779389f4792）；restore 后 data.json 恢复为 {a:1,b:2} 且 byte-identical to backup file（needsReload=true）；未知 backupId → 404/40400、未知 target → 404/40403 |
-| O12-R | AC-O12R | BLOCKED | BLOCKED: GET /commands/ → 503/50301 BRIDGE_OFFLINE（明确错误码非 500，req=4e42c7c5-1b79-43d1-af3f-6acd68b56298）；需在线浏览器标签页 |
-| O12-X | AC-O12X | BLOCKED | BLOCKED: 默认空 commandAllowlist：POST /commands/editor:toggle-bold/ 与 command-palette:open → 403/40304（details.commandId，req=96c58b1d-675c-4b1a-9493-9b47b0e31894/ef996a0f-7676-4668-a06a-8ce187695620）；白名单内成功 + awaitingUserInteraction=true 需 policy 变体在线（8082），只读拒绝需 ro 变体在线（8081） |
-| O13-R | AC-O13R | BLOCKED | BLOCKED: GET /extensions → {extensions:[]}（req=c0f35435-1b60-4076-bd5d-61e8b2321421）、已鉴权 GET / → apiExtensions=[]；qa-test-ext 由 companion 在线注册，GET /plugins → 503/50301（req=033d9d1b-e4d9-44b0-95c6-be4a9c3c55b7）；需在线浏览器标签页 |
-| O13-Q | AC-O13Q | BLOCKED | BLOCKED: MCP tools/list → 79 个内置工具（含 vault_list/capabilities_list，无 ext_* — 离线扩展未注册，req=c4e76be9-d814-428a-b42f-deb398ee24b8）；扩展工具合并需在线浏览器标签页 |
-| O13-X | AC-O13X | BLOCKED | BLOCKED: 未注册扩展路径 → 404/40400（req=c4eb47a4-c43e-4cc2-a357-eb3d2c1fd174）；API 表面无 eval/exec/proxy；离线 dataview.query → 503/50301（req=a2faa9d1-2d42-4fa6-b3a8-815948629b7d）；扩展路由/MCP 工具与 Dataview 成功调用需在线浏览器标签页（GET /plugins → 503/50301，req=5d9dcb8a-fc9c-4d42-a33d-dda4cf034f65） |
+| O12-R | AC-O12R | PASS | PASS: GET /commands/ → 200，209 个命令（id+name 唯一；前 2: dataview:dataview-drop-cache, dataview:dataview-force-refresh-views；req=3739423d-4a62-4adf-8a4f-e230debdfee3） |
+| O12-X | AC-O12X | PASS | PASS: 主实例默认空 commandAllowlist：editor:toggle-bold 与 command-palette:open → 403/40304（req=e591a443-0fb0-4d81-812a-a4e66e8d2b48/8c0a0d72-67d7-4598-aa29-965e8bd6a7b0）；policy 变体（8082）白名单内：editor:toggle-bold → 204 头=false（req=d89ac76a-a92c-432c-b750-a1fb6a19828e）+ MCP awaitingUserInteraction=false（req=03074e86-9717-4f8c-89c7-32fe4371d833）；MCP command_execute(command-palette:open) → awaitingUserInteraction=true（req=395f5a11-a2c6-4620-b8f0-0cd890714d0c）；app:open-settings → 403/40304；ro 变体（8081）POST /commands/editor:toggle-bold/ → 403/40301（req=c1828d6d-a35b-430e-ab80-b328ed59c5e4） |
+| O13-R | AC-O13R | PASS | PASS: GET /extensions → qa-test-ext（routes=/qa-test-ext/echo，mcpTools=ext_qa_echo,ext_qa_mutate，req=4f668380-d694-4ef3-8882-ee576f47440b）；已鉴权 GET / apiExtensions 含 qa-test-ext；GET /plugins → qa-test-ext enabled=true hasApi=true（req=90e18cab-06b7-4d91-bac2-07bc6d2f4173） |
+| O13-Q | AC-O13Q | PASS | PASS: MCP tools/list → 81 个（79 内置 + 2 扩展 ext_qa_echo/ext_qa_mutate）；extension.list 含 qa-test-ext（req=6f075682-f35b-48f2-ae09-ff3f0a81f161）；MCP capabilities_list.extensions 含 qa-test-ext（req=c6c38c78-a6fb-4f69-92fd-ba56096f9418） |
+| O13-X | AC-O13X | PASS | PASS: 扩展路由 GET /qa-test-ext/echo?msg=hello-env → 200 echo=hello-env（req=e92ba95e-6f19-4f30-b8ff-14a9dbca42d6）；MCP ext_qa_echo → echo=hello-mcp、ext_qa_mutate → accepted（非只读实例）；Dataview query → 200 rowCount=4（req=e89d6c3c-24ef-4cec-a6c8-1649ff396bbd）；未注册路径 404/40400、API 表面无 eval/exec/proxy |
 | O13-E | AC-O13E | PASS | PASS: GET /capabilities 返回 apiVersion=1、plugin=local-rest-api、79 coreOps（op/cells/mutating/rest 字段齐全）、adapters[dataview] 含名称/来源插件/2 操作（available=false reason=bridge_offline）、extensions=0（无）（req=7f12fb40-7d05-43d5-a787-e5ecd129202a）；MCP capabilities_list 一致 |
 | O14-R | AC-O14R | PASS | PASS: GET /server/settings 仅白名单 11 键（无 allowedHosts/wsOrigins/proxyAllowPrivate，req=8eea8f15-1e92-4111-bbd7-b09839c316dc）；/server/plugins 含 local-rest-api enabledVaults=[ignis-qa-vault] loaded=true |
 | O14-W | AC-O14W | PASS | PASS: tabTitle→note、writeCoalesceMs→7 读回生效并已还原（req=ad80d1e9-1b43-4c5b-8c92-e0037fbfdb81）；headless-sync 按 vault 启用/停用后 /server/plugins enabledVaults 反映变化（req=06b1048c-c186-4722-9086-ac6d9722d6be）；未知插件 → 404/40403 |
@@ -80,5 +80,5 @@
 | O15-Q | AC-O15Q | PASS | PASS: GET /trash/find?path=QA-Acceptance/Trash/t1.md 命中 1 条（req=762e511e-e7e5-427a-b8bc-bfbf9412a4df）；不存在原路径 → 空集 |
 | O15-D | AC-O15D | PASS | PASS: trash.restore 恢复到原路径且内容一致（req=f9dab399-5326-433c-8c53-ceb69ff54215）；目标存在未 overwrite → 409/40920、overwrite=true → 200 且 displacedTo；trash.purge 缺 confirm → 400/40092、错 → 400/40093、正确（trashPath）→ purged 1 条（req=6f14a1fa-636a-4180-9d61-a18b5feab011）；all=true 需 confirm=vault id，重复清空幂等 |
 | O15-E | AC-O15E | PASS | PASS: GET /trash/export → JSON（format=json, vault=ignis-qa-vault, total=16, 含 t1，Content-Disposition trash-*.json，req=3c1f1e5a-c7c5-478f-812b-d1583e7bab54）；MCP trash_export 一致 |
-| O16-R | AC-O16R | BLOCKED | BLOCKED: GET /ui/active → 503/50301 BRIDGE_OFFLINE（req=c02f056a-888b-45fb-b04d-7cc0764f3c93）；需在线浏览器标签页 |
-| O16-X | AC-O16X | BLOCKED | BLOCKED: POST /open/README.md → 503/50301 BRIDGE_OFFLINE（req=ef1b4515-581d-4a13-be76-62d8b1a8c995）；需在线浏览器标签页 |
+| O16-R | AC-O16R | PASS | PASS: GET /ui/active → {path:"README.md"}（req=f3f99db2-8d13-41e7-8486-96dcb5e0d4f1）；GET /vault/README.md Accept: text/html → 200 text/html 且含渲染标签（<h1 data-heading="Ignis QA vault (`ignis-qa-vault`)" dir="au…，req=366c0c3f-e9a3-4267-8e67-ef172bb29d97） |
+| O16-X | AC-O16X | PASS | PASS: POST /open/README.md → 204（req=b721bb86-ab50-434d-9f8e-4c2349b880cc）；随后 GET /ui/active → {path:"README.md"} 活动文件变为目标路径 |
