@@ -2,7 +2,7 @@
 
 通过一个插件入口，让 Multica agent 小队操作自托管的 [Ignis](https://github.com/Nystik-gh/ignis)（Obsidian web）实例：读写笔记、文件夹、附件、属性、标签、链接图、Canvas、Bases、Dataview、插件设置、命令、回收站、Vault 生命周期和 Ignis 服务器设置。
 
-入口只有插件 `plugins/obsidian-ignis-rest-api/`（`Sxin0v0/obsidian-ignis-rest-api` v1.0.0 的 fork，MIT）。它同时提供 REST 与 MCP，二者共用同一张 Operation Catalog 和同一套安全门。v1 覆盖 16 个对象 × 7 个操作族（73 个 v1 矩阵格）；完整的对象、操作与验收标准见 [PRD](docs/product/0001-ignis-agent-squad.md) §8。
+入口只有插件 `plugins/obsidian-ignis-rest-api/`（`Sxin0v0/obsidian-ignis-rest-api` v1.0.0 的 fork，fork 版本 `1.1.0`，MIT）。它同时提供 REST 与 MCP，二者共用同一张 Operation Catalog 和同一套安全门。v1 覆盖 16 个对象 × 7 个操作族（73 个 v1 矩阵格）；完整的对象、操作与验收标准见 [PRD](docs/product/0001-ignis-agent-squad.md) §8。
 
 ## 目录
 
@@ -40,7 +40,7 @@ curl / REST 客户端 ──REST (Bearer)────────┘        │
 
 - 一台自托管的 Ignis（支持 server plugin），已有至少一个 vault。
 - 能修改 Ignis 的 server-plugin 目录：Docker 卷挂载，或 Ignis 源码树。
-- Node.js 20+（使用 Ignis 运行时自带的 Node.js 即可）。
+- Node.js 20+（使用 Ignis 运行时自带的 Node.js 即可；本地运行插件测试也需要 Node.js 20+）。
 - 接入 Multica：一个工作区与要使用 Ignis 的 agent；只做 REST 调用则 `curl` 即可。
 - 对外暴露时经 HTTPS 或反向代理：插件不监听独立端口，不自己终止 TLS。
 
@@ -79,6 +79,8 @@ volumes:
   obsidian-app:
 ```
 
+示例里的挂载路径相对仓库根目录。仓库内 `plugins/obsidian-ignis-rest-api/docker-compose.mount.example.yml` 是放在插件目录下的等价示例（挂载路径写作 `./server-plugin`）。
+
 从 Ignis 源码树运行 Ignis 时，用 fork 自带的安装脚本：
 
 ```bash
@@ -111,7 +113,13 @@ curl "$IGNIS_HOST/api/ext/local-rest-api/"
 curl -H "Authorization: Bearer $IGNIS_API_KEY" "$IGNIS_HOST/api/ext/local-rest-api/vaults"
 ```
 
-未鉴权的 `GET /` 只返回服务状态，不泄露 vault 名；带 `Authorization` 时追加 `enabledVaults` 与 `apiExtensions`。
+未鉴权的 `GET /` 只返回服务状态，不泄露 vault 名；带 `Authorization` 时追加 `enabledVaults` 与 `apiExtensions`。`GET /vaults` 返回已启用的 vault 与默认 vault：
+
+```json
+{"vaults":["demo"],"defaultVault":"demo"}
+```
+
+示例输出基于单 vault `demo` 的测试实例。多 vault 时用 `-H "X-Ignis-Vault: <vault-id>"` 或 `?vault=<vault-id>` 指定；未指定且没有默认 vault 时返回 `40097 VAULT_AMBIGUOUS`。
 
 ### 5. 写一篇笔记并读回
 
@@ -126,7 +134,15 @@ curl -H "Authorization: Bearer $IGNIS_API_KEY" \
   "$IGNIS_HOST/api/ext/local-rest-api/vault/hello.md"
 ```
 
-`PUT` 成功返回 `204`，父目录自动创建。多 vault 时加 `-H "X-Ignis-Vault: <vault-id>"` 或 `?vault=<vault-id>`；否则返回 `40097 VAULT_AMBIGUOUS`。
+`PUT` 成功返回 `204`，父目录自动创建；`GET` 返回原文：
+
+```text
+# Hello from ignis-agent-squad
+
+Created through the plugin.
+```
+
+多 vault 时加 `-H "X-Ignis-Vault: <vault-id>"` 或 `?vault=<vault-id>`；否则返回 `40097 VAULT_AMBIGUOUS`。
 
 ### 6. 删除到回收站并恢复
 
@@ -145,7 +161,19 @@ curl -X POST \
   "$IGNIS_HOST/api/ext/local-rest-api/trash/restore"
 ```
 
-默认删除是可恢复的：文件移入 `.trash/`，不删除数据。把第 2 条命令返回的 `trashPath` 填进 `trashPath` 即可；`trash.restore` 冲突时返回 `40920`，带 `"overwrite":true` 时先把现有目标移到 `.trash/` 再恢复。永久删除需要 `permanent=true` 且 `confirm=<规范化后的相对路径>`。
+`DELETE` 返回 `204`；`GET /trash` 返回回收条目（示例为真实输出，时间与大小为当时值）：
+
+```json
+{"items":[{"trashPath":".trash/hello.md","originalPath":"hello.md","type":"file","size":60,"mtime":1798373581863.2534}],"total":1,"limit":100,"offset":0,"hasMore":false}
+```
+
+`POST /trash/restore` 返回：
+
+```json
+{"ok":true,"restoredTo":"hello.md","trashPath":".trash/hello.md"}
+```
+
+默认删除是可恢复的：文件移入 `.trash/`，不删除数据。把 `GET /trash` 返回的 `trashPath` 填进请求即可；`trash.restore` 冲突时返回 `40920`，带 `"overwrite":true` 时先把现有目标移到 `.trash/` 再恢复。永久删除需要 `permanent=true` 且 `confirm=<规范化后的相对路径>`。
 
 ## 接入 Multica（MCP）
 
@@ -200,7 +228,7 @@ workspace MCP 条目不会自动分配给任何 agent；必须逐个 `agent mcp 
 
 ### 4. 验证
 
-在 agent 的下一次运行中，MCP `tools/list` 应包含插件工具。先调用 `capabilities_list` 或 `vaults_list` 确认连通；插件保留上游 18 个工具名（`vault_list`、`vault_read`、`vault_write`、`vault_patch`、`vault_delete`、`vault_move`、`vault_copy` 等），并新增 `folder_create`、`trash_list`、`capabilities_list` 等工具。
+在 agent 的下一次运行中，MCP `tools/list` 应包含插件工具，共 79 个：上游 18 个工具名原样保留（`vault_list`、`vault_read`、`vault_write`、`vault_patch`、`vault_delete`、`vault_move`、`vault_copy` 等），加新增 61 个（`folder_create`、`trash_list`、`capabilities_list` 等）。先调用 `capabilities_list` 或 `vaults_list` 确认连通。
 
 也可以直接用 curl 检查 MCP 端点：
 
@@ -212,7 +240,23 @@ curl -sS -X POST \
   "$IGNIS_HOST/api/ext/local-rest-api/mcp/"
 ```
 
-部分 MCP 客户端要求先发 `initialize` 并携带 `Mcp-Session-Id`；按客户端要求处理。
+一次工具调用（`vaults_list`）：
+
+```bash
+curl -sS -X POST \
+  -H "Authorization: Bearer $IGNIS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"vaults_list","arguments":{}}}' \
+  "$IGNIS_HOST/api/ext/local-rest-api/mcp/"
+```
+
+返回（示例）：
+
+```json
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\n  \"vaults\": [\n    \"demo\"\n  ],\n  \"defaultVault\": \"demo\"\n}"}],"structuredContent":{"vaults":["demo"],"defaultVault":"demo"},"_meta":{"requestId":"7cb7267d-bdfc-4e98-a351-7c5259a9025e"}}}
+```
+
+部分 MCP 客户端要求先发 `initialize` 并携带 `Mcp-Session-Id`；按客户端要求处理。`tools/call` 失败时返回 `result.isError: true`，`content[0].text` 为含 `errorCode`、`message`、`hint`、`requestId` 的 JSON 文本。
 
 ### 5. 轮换密钥
 
@@ -247,7 +291,7 @@ MCP 协议为 JSON-RPC 2.0 over Streamable HTTP：`POST` 调用，`GET` 为 SSE 
 
 ## 配置参考
 
-配置来自 `ctx.dataDir/config.json` 与 `IGNIS_LOCAL_REST_API_*` 环境变量；环境变量优先于 `config.json`。数组与对象类键用 JSON 文本。
+配置来自 `ctx.dataDir/config.json` 与 `IGNIS_LOCAL_REST_API_*` 环境变量；环境变量优先于 `config.json`。数组与对象类键用 JSON 文本；JSON 解析失败时回退到 `config.json` 的值。配置在插件注册时加载：修改环境变量后重启 Ignis；修改 `config.json` 后重载插件或重启 Ignis。
 
 ### 环境变量
 
@@ -261,12 +305,13 @@ MCP 协议为 JSON-RPC 2.0 over Streamable HTTP：`POST` 调用，`GET` 为 SSE 
 | `IGNIS_LOCAL_REST_API_BRIDGE_TIMEOUT_MS` | `5000` | 浏览器桥 RPC 超时（毫秒）。 |
 | `IGNIS_LOCAL_REST_API_READ_ONLY` | `false` | 只读门：`true` 时所有 mutating op 返回 `40301 READ_ONLY_MODE`。 |
 | `IGNIS_LOCAL_REST_API_ALLOW_VAULT_DELETE` | `false` | 允许 `vault.delete`；开启后仍须 `confirm=<vault 名>`。 |
-| `IGNIS_LOCAL_REST_API_CONFIRM_DESTRUCTIVE` | `true` | 确认门开关；仅用于测试/诊断。 |
 | `IGNIS_LOCAL_REST_API_ALLOW_PUBLIC_ROUTES` | `false` | 允许 `addPublicRoute()` 注册的公共扩展路由。 |
 | `IGNIS_LOCAL_REST_API_PATH_POLICY` | `{"allow":[],"deny":[]}` | 路径门 glob 列表（JSON）。 |
 | `IGNIS_LOCAL_REST_API_COMMAND_ALLOWLIST` | `[]` | 允许执行的 Obsidian command id（JSON 字符串数组）；空列表 = 全部拒绝。 |
 | `IGNIS_LOCAL_REST_API_AUDIT` | `{"enabled":true,"reads":false,"maxBytes":10485760,"maxFiles":10,"failClosed":true}` | 审计配置（JSON）。 |
-| `IGNIS_LOCAL_REST_API_ADMIN` | `{"enabled":true}` | 回环管理面适配器总开关（JSON）。 |
+| `IGNIS_LOCAL_REST_API_ADMIN_ENABLED` | `true` | 回环管理面适配器总开关。也接受 `IGNIS_LOCAL_REST_API_ADMIN` JSON 对象（如 `{"enabled":false}`）；两者都设置时 `IGNIS_LOCAL_REST_API_ADMIN_ENABLED` 优先。 |
+
+布尔变量接受 `1`、`true`、`yes`、`on`（不区分大小写）为真，其余为假。`confirmDestructive` 没有环境变量映射，只能写在 `config.json`。
 
 ### `config.json` 键
 
@@ -281,13 +326,15 @@ MCP 协议为 JSON-RPC 2.0 over Streamable HTTP：`POST` 调用，`GET` 为 SSE 
 | `readOnly` | `false` | 只读门。 |
 | `pathPolicy` | `{ "allow": [], "deny": [] }` | 路径允许/禁止 glob；判定顺序见 [API 契约](docs/api/plugin-api-contract.md) §3.2。 |
 | `allowVaultDelete` | `false` | vault 删除总开关。 |
-| `confirmDestructive` | `true` | 确认门开关。 |
+| `confirmDestructive` | `true` | 确认门开关；仅用于测试/诊断，无环境变量映射。 |
 | `allowPublicRoutes` | `false` | 公共扩展路由开关。 |
-| `admin` | `{ "enabled": true }` | 回环管理面总开关；`false` 时 vault 生命周期、zip 导出与 `/server/*` 全部返回 `40306 ADMIN_DISABLED`。 |
+| `admin` | `{ "enabled": true }` | 回环管理面总开关；`false` 时 `vault.info`、vault 生命周期（create/rename/delete/refresh/export）、`folder.export`、`/server/*` 全部返回 `40306 ADMIN_DISABLED`；`vault.list` 与本地文件操作不受影响。 |
 | `commandAllowlist` | `[]` | 命令白名单；空表示全部拒绝。 |
 | `audit` | `{ "enabled": true, "reads": false, "maxBytes": 10485760, "maxFiles": 10, "failClosed": true }` | 审计配置。 |
 
 ### 数据目录（`ctx.dataDir`）
+
+`ctx.dataDir` 是 Ignis 为该 server plugin 分配的数据目录（`<DATA_ROOT>/plugins/local-rest-api`；`DATA_ROOT` 默认是 Ignis 仓库根下的 `data/`，Docker Compose 示例中即容器内 `/app/data/plugins/local-rest-api`，对应宿主 `./data/plugins/local-rest-api`）。它不在 vault 内。
 
 ```text
 config.json                        插件配置（0600）
@@ -313,7 +360,7 @@ backups/config/<fileName>/<backupId>.json    .obsidian 其余白名单配置写�
 | 审计 | 开启，fail-closed | 写前 `intent` 落盘失败则拒绝该写操作（`50305`）；不记录正文、请求体、header 原值、API Key 或提交的 `confirm` 值。 |
 | `allowPublicRoutes` | `false` | 公共扩展路由返回 `40305`；需要时显式开启。 |
 | 红线 | 无入口 | 不提供任意 JS eval；不代理 Ignis `/api/exec` 与 `/api/proxy`；插件表面调用 `/exec`、`/proxy` 返回 `40400`。 |
-| 管理面 | 回环白名单 | vault 生命周期、服务器设置、服务器插件与 zip 导出只经 `127.0.0.1:${ctx.config.port}` 的固定白名单转发，无通用转发函数。 |
+| 管理面 | 回环白名单 | vault 生命周期、`vault.info`、服务器设置、服务器插件与 zip 导出只经 `127.0.0.1:${ctx.config.port}` 的固定白名单转发，无通用转发函数。`admin.enabled=false` 时这些操作返回 `40306`。 |
 
 ### 命令白名单
 
@@ -353,7 +400,7 @@ vault 删除调用 Ignis 的 `/api/vault/remove`（`fs.rm recursive force`），
 
 ## 常用操作速查
 
-完整参数、返回与错误码见 [插件 API 契约](docs/api/plugin-api-contract.md) §5–§6。REST 路径均相对 `https://<IGNIS_HOST>/api/ext/local-rest-api`。
+完整参数、返回与错误码见 [插件 API 契约](docs/api/plugin-api-contract.md) §5–§6。REST 路径均相对 `https://<IGNIS_HOST>/api/ext/local-rest-api`。下面的示例输出来自本地测试实例（vault `demo`）的真实运行结果；时间戳、大小、`requestId`、`version` 等值每次运行都不同。
 
 | 任务 | REST | MCP 工具 |
 |---|---|---|
@@ -382,7 +429,7 @@ vault 删除调用 Ignis 的 `/api/vault/remove`（`fs.rm recursive force`），
 | UI 状态 | `GET /ui/active`、`GET /vault/{path}` + `Accept: text/html`、`POST /open/{path}?newLeaf=` | `active_file_get_path`、`ui_render`、`open_file` |
 | 审计 | `GET /audit` | `audit_list` |
 
-### 例：创建文件夹并写笔记
+### 例：创建文件夹
 
 ```bash
 curl -X POST \
@@ -390,6 +437,12 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{"path":"Projects/2026"}' \
   "$IGNIS_HOST/api/ext/local-rest-api/folders"
+```
+
+返回 `201`：
+
+```json
+{"ok":true,"path":"Projects/2026","created":true}
 ```
 
 ### 例：设置 frontmatter 属性
@@ -402,6 +455,12 @@ curl -X PUT \
   "$IGNIS_HOST/api/ext/local-rest-api/properties?path=hello.md"
 ```
 
+返回 `200`（`version` 是新的文档版本，可用于 `ifMatch`）：
+
+```json
+{"ok":true,"path":"hello.md","key":"status","value":"draft","version":"7286a6"}
+```
+
 ### 例：结构化搜索（JsonLogic）
 
 ```bash
@@ -412,7 +471,29 @@ curl -X POST \
   "$IGNIS_HOST/api/ext/local-rest-api/search"
 ```
 
+返回 `200`：
+
+```json
+[{"filename":"hello.md","result":true}]
+```
+
 ### 例：结构化 patch
+
+目标 heading 用完整标题路径；先读 document map 确认结构（顶层 `# Log` 对应 `["Log"]`，嵌套的 `## Log` 需要写成 `["父标题","Log"]`）：
+
+```bash
+curl -H "Authorization: Bearer $IGNIS_API_KEY" \
+  -H "Accept: application/vnd.olrapi.document-map+json" \
+  "$IGNIS_HOST/api/ext/local-rest-api/vault/notes/daily.md"
+```
+
+返回 `200`：
+
+```json
+{"version":"e8ec1a","frontmatterFields":[],"headings":{"Log":{}},"blocks":[]}
+```
+
+对 `# Log` 追加列表项：
 
 ```bash
 curl -X PATCH \
@@ -420,6 +501,17 @@ curl -X PATCH \
   -H "Content-Type: application/json" \
   -d '{"targetType":"heading","target":["Log"],"operation":"append","content":"- new item"}' \
   "$IGNIS_HOST/api/ext/local-rest-api/vault/notes/daily.md"
+```
+
+返回 `200` 与 patch 后的 Markdown 全文：
+
+```markdown
+# Log
+
+- start
+
+
+- new item
 ```
 
 ### 例：回收站
@@ -439,13 +531,19 @@ curl -X POST \
   "$IGNIS_HOST/api/ext/local-rest-api/trash/purge"
 ```
 
-不可恢复。`confirm` 必须等于 vault id；缺失返回 `40092`，不等返回 `40093`。
+不可恢复。`confirm` 必须等于 vault id；缺失返回 `40092`，不等返回 `40093`。空回收站也返回成功：`{"ok":true,"purged":[],"count":0}`。
 
 ### 例：读取审计
 
 ```bash
 curl -H "Authorization: Bearer $IGNIS_API_KEY" \
   "$IGNIS_HOST/api/ext/local-rest-api/audit?op=folder.create&limit=10"
+```
+
+返回（新→旧；每次写操作有 `intent` 与 `result` 两条）：
+
+```json
+{"items":[{"ts":"2026-12-27T12:13:01.965Z","requestId":"b35936a4-958f-49ae-9fa9-584f745b38d2","op":"folder.create","cells":["O2-W"],"vault":"demo","target":"Projects/2026","confirmUsed":false,"transport":"rest","auth":"bearer","outcome":"ok","errorCode":null,"durationMs":2,"phase":"result"},{"ts":"2026-12-27T12:13:01.963Z","requestId":"b35936a4-958f-49ae-9fa9-584f745b38d2","op":"folder.create","cells":["O2-W"],"vault":"demo","target":"Projects/2026","confirmUsed":false,"transport":"rest","auth":"bearer","outcome":"attempt","errorCode":null,"durationMs":null,"phase":"intent"}],"total":2,"limit":10,"offset":0,"hasMore":false}
 ```
 
 ### MCP 二进制上限
@@ -482,6 +580,7 @@ Ignis 浏览器标签页打开该 vault 时，插件经 WebSocket 桥调用 Obsi
 | `40302 PATH_FORBIDDEN` | 路径被路径门拒绝 | 检查 `details.reason`：`.git`、`.trash` 保留区、`.obsidian` 非白名单、`pathPolicy.allow/deny`。 |
 | `40303 VAULT_DELETE_DISABLED` | `allowVaultDelete=false` | 需要时显式开启并带 `confirm`（见「开启 vault 删除」）。 |
 | `40304 COMMAND_NOT_ALLOWED` | 命令不在 `commandAllowlist` | 用 `GET /commands/` 查 id 并加入白名单。 |
+| `40306 ADMIN_DISABLED` | `admin.enabled=false` | 回环依赖操作（`vault.info`、vault 生命周期、`folder.export`、`/server/*`）不可用；除非刻意关闭，检查 `IGNIS_LOCAL_REST_API_ADMIN_ENABLED`。 |
 | `40092` / `40093` | 缺少 `confirm` 或值不匹配 | 传与目标标识完全相等的 `confirm`。 |
 | `40930 STALE_VERSION` | `ifMatch` 已过期 | 重新 `GET` document map 取新 `version` 后重试。 |
 | `40920` / `40921` / `40922` | 目标已存在 / 文件夹非空 / vault 名冲突 | 显式 `overwrite`/`allowOverwrite`，或先处理目标。 |
@@ -495,18 +594,24 @@ Ignis 浏览器标签页打开该 vault 时，插件经 WebSocket 桥调用 Obsi
 
 ## 开发与测试
 
-插件 fork 的测试与检查（Node.js 20+）：
+在 `plugins/obsidian-ignis-rest-api/` 下运行（Node.js 20+）：
 
 ```bash
 cd plugins/obsidian-ignis-rest-api
-npm test
-npm run check
-npm run security:scan
+npm run test:all       # 上游 tests/（8 个文件）+ fork tests-v1/
+npm test               # 仅上游 tests/（AC-G5 基线）
+npm run test:v1        # 仅 fork tests-v1/
+npm run security:scan  # 密钥/隐私扫描
+npm run check          # JS 语法检查（POSIX find；请在 Linux/macOS 下运行，Windows 的 npm 经 cmd.exe 执行会失败）
 ```
 
-- 上游 `tests/` 的 8 个测试文件保持通过；fork 新增测试与上游测试在同一 `npm test` 中运行。
-- 与上游的差异（安全门、确认门、公共扩展路由默认关闭、`ifMatch` 409 映射等）记录在 `plugins/obsidian-ignis-rest-api/FORK.md`。
-- 契约测试断言 `docs/api/plugin-api-contract.md`、Operation Catalog 与覆盖矩阵一致。
+- 上游 `tests/` 的 8 个测试文件保持原样；`tests-v1/` 是 fork 新增测试（catalog、门管道、REST、MCP、admin）。
+- Windows 上 `tests/config-security.test.js` 的 `0600` 权限断言会失败：NTFS 不报告 POSIX mode，上游同样如此（见 `plugins/obsidian-ignis-rest-api/FORK.md`）。AC-G5 以 Linux CI 结果为准。
+- 验证记录（2026-12-27，Windows + Node 24）：`npm run test:v1` 43/43 通过；`npm test` 41 通过 / 1 失败（上述 Windows 权限断言）；`npm run security:scan` 通过。
+- `npm run build:companion` 从 `server-plugin/obsidian/src/companion.js` 生成 `dist/obsidian-local-rest-api.js`；`npm run build` 打包 release。
+- 与上游的差异（安全门、确认门、公共扩展路由默认关闭、`ifMatch` 409 映射等）与上游同步步骤记录在 `plugins/obsidian-ignis-rest-api/FORK.md`。
+- `tests-v1/catalog.test.js` 断言：81 个 op（79 个固定 MCP 工具 = 上游 18 + 新增 61）、73/73 v1 矩阵格全覆盖、无 v2 或负向入口、无 eval/exec/proxy op。
+- 浏览器侧新增的 companion 方法（Bases 查询、插件启停、命令交互检测、适配器宿主）在 `tests-v1/` 中经模拟桥验证；真实 Ignis 标签页的端到端验证由 DEV-153 负责。
 
 ## 文档与记录
 
@@ -519,10 +624,12 @@ npm run security:scan
 | [RFC-0001](docs/rfcs/0001-ignis-agent-squad-v1.md) | 架构决策记录（已决） |
 | [ADR 索引](docs/adrs/README.md) | 单向门决策：fork 位置、密钥交付、安全门默认集、`.obsidian` 白名单等 |
 | [CHANGELOG](CHANGELOG.md) | 版本变更（Keep a Changelog / Conventional Commits） |
+| `plugins/obsidian-ignis-rest-api/FORK.md` | 上游 pin、本地改动清单（4 个接缝）、与上游差异、同步步骤 |
+| `plugins/obsidian-ignis-rest-api/README.md` · `README.zh-CN.md` | 插件 fork 自带的说明（继承自上游） |
 
 ## 许可证与归属
 
-- `plugins/obsidian-ignis-rest-api/` 是 [`Sxin0v0/obsidian-ignis-rest-api`](https://github.com/Sxin0v0/obsidian-ignis-rest-api) v1.0.0（MIT）的 fork，保留上游 `LICENSE`、`AUTHORS.md`、`NOTICE.md`、`UPSTREAM_LICENSE.md`、`THIRD_PARTY_NOTICES.md`、`MARKDOWN_PATCH_LICENSE.md` 与署名；上游兼容目标为 `coddingtonbear/obsidian-local-rest-api` 5.1.x（MIT）。本地改动与上游同步步骤见 `FORK.md`。
+- `plugins/obsidian-ignis-rest-api/` 是 [`Sxin0v0/obsidian-ignis-rest-api`](https://github.com/Sxin0v0/obsidian-ignis-rest-api) v1.0.0（MIT）的 fork（fork 版本 `1.1.0`），保留上游 `LICENSE`、`AUTHORS.md`、`NOTICE.md`、`UPSTREAM_LICENSE.md`、`THIRD_PARTY_NOTICES.md`、`MARKDOWN_PATCH_LICENSE.md` 与署名；上游兼容目标为 `coddingtonbear/obsidian-local-rest-api` 5.1.x（MIT）。本地改动与上游同步步骤见 `plugins/obsidian-ignis-rest-api/FORK.md`。
 - [Ignis](https://github.com/Nystik-gh/ignis) 是 AGPL-3.0-or-later 项目，不随本仓库分发。插件只经运行时 `ctx`、WebSocket 与回环 HTTP 管理接口消费 Ignis 能力，O14 走回环白名单适配器，不复制 Ignis 源码。
 - [Multica](https://github.com/multica-ai/multica) 使用 Apache-2.0 附加条件许可（Multica License；`server/ee` 与 `packages/ee` 另有条款）。本仓库只通过 Multica CLI/API 使用其能力，不复制代码。
 - 第三方来源与许可证逐项见 [Source Map](docs/research/source-map.md)。
