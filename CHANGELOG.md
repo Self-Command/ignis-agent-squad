@@ -47,6 +47,11 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 - Structured patch and document-map support via the preserved upstream routes, plus `ifMatch` on `property.set`, `property.add`, and `property.delete`.
 - New response headers: `X-Request-Id`, `X-Needs-Reload`, `X-Links-Rewritten`, `X-Link-Warnings`, `X-Awaiting-User-Interaction`, and pagination headers.
 
+### Fixed
+
+- Browser companion `dataview.query`: unwrap the Dataview 0.5.x `api.query()` Result wrapper `{ successful, value }` (a failed Result now maps to `40091` / `INVALID_DQL` instead of silently returning an empty result).
+- Browser companion `bases.query`: Obsidian 1.15.x core Bases exposes no public `api.query()`; when that method is absent the companion now invokes the plugin's registered `base:query` CLI handler through `window.handleCli` and maps its JSON rows to `{ columns, rows, total }`, so `POST /base/query` and `GET /base/export` return real view rows instead of `503` / `50303`. Real-runtime behaviour pinned by `tests-v1/companion-adapters.test.js`.
+
 ### Documentation
 
 - `README.md`: install the plugin into Ignis, configure the Multica workspace MCP server and agent key, first-write quickstart, configuration reference, security defaults and command allowlist, operation cheatsheet, online/offline matrix, troubleshooting, and development commands.

@@ -72,9 +72,19 @@ browser-side methods (`bases.query`, `plugins.list/enable/disable`, command
 interaction capture, folder move/copy, adapter host) are written against the
 Obsidian plugin API surface and are **inferred** (see contract §12 "未验证/推断标注");
 they are exercised through the mocked bridge RPC in `tests-v1/` and must be
-verified against a real Ignis/Obsidian tab in DEV-153. `bases.query` in particular
-depends on the Obsidian Bases runtime exposing a callable `query(file, view, opts)`;
-when unavailable it returns `[PLUGIN_NOT_ENABLED]` → `50303`.
+verified against a real Ignis/Obsidian tab in DEV-153.
+
+Runtime-shape notes (verified against Obsidian 1.15.1 / Dataview 0.5.x in DEV-161):
+
+- `dataview.query` unwraps Dataview 0.5.x's `api.query()` Result wrapper
+  `{ successful, value }`; a failed Result returns `INVALID_DQL` (`40091`).
+- Obsidian 1.15.1's core Bases plugin exposes no public `api.query(file, view, opts)`.
+  `bases.query` uses `api.query` when a runtime provides it; otherwise it invokes
+  the core plugin's registered `base:query` CLI handler via
+  `window.handleCli(['base:query', 'path=…', 'view=…', 'format=json'])` and maps the
+  returned row objects to `{ columns, rows, total }` (rows are keyed by the view's
+  display column names). When neither surface exists it returns
+  `[PLUGIN_NOT_ENABLED]` → `50303`. Pinned by `tests-v1/companion-adapters.test.js`.
 
 ## Upstream test note (AC-G5)
 
