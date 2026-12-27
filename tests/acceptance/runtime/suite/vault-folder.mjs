@@ -293,7 +293,7 @@ export async function run(ctx, state = {}) {
     const overwrite = await ctx.rest('POST', '/folders/copy', { body: { path: dst, destination: copy, overwrite: true } });
     ctx.assertOk(overwrite, 'copy overwrite=true');
     return {
-      evidence: `folder.move ${src}→${dst} 200（linksRewritten=${moved.json.linksRewritten}, req=${moved.requestId}）；旧路径 404/40400；Ref.md 改写为 [[MoveDst/a]]/[[MoveDst/sub/b|…]] 且 /graph/links 解析到 ${dst}/… 无 unresolved、a.md backlinks 含 Ref.md；folder.copy 递归一致（${copied.json.filesCopied} files）；目标冲突 → 409/40920，overwrite=true → 200`,
+      evidence: `folder.move ${src}→${dst} 200（linksRewritten=${moved.json.linksRewritten}, req=${moved.requestId}）；旧路径 404/40400；Ref.md 改写为 [[MoveDst/a]] 与带别名链接 MoveDst/sub/b（别名 B alias）且 /graph/links 解析到 ${dst}/… 无 unresolved、a.md backlinks 含 Ref.md；folder.copy 递归一致（${copied.json.filesCopied} files）；目标冲突 → 409/40920，overwrite=true → 200`,
     };
   });
 

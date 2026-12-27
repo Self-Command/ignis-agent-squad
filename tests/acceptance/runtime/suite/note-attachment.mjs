@@ -135,13 +135,15 @@ export async function run(ctx) {
     const q2s = await ctx.searchStructured({ in: [backPath, { var: 'backlinks' }] });
     const q2 = q2s.primary;
     ctx.assertOk(q2, 'structured backlinks search');
+    // back-q.md links to draft-q.md ⇒ draft-q.md's backlinks contain back-q.md
+    // (backlinks are incoming: see contract §6.1 note.read metadata / O3-R).
     assert.deepEqual(
       q2.json.map((r) => r.filename),
-      [backPath],
-      `JsonLogic(backlinks: notes whose backlinks include back-q.md) via jsonlogic+json → ${JSON.stringify(q2.json).slice(0, 160)}（req=${q2.requestId}）`, 
+      [draftPath],
+      `JsonLogic(backlinks: notes whose backlinks include back-q.md) via jsonlogic+json → ${JSON.stringify(q2.json).slice(0, 160)}（req=${q2.requestId}）`,
     );
     return {
-      evidence: `simple 搜索命中带 context（${hit.matches.length} match，req=${simple.requestId}）；JsonLogic frontmatter.status=="draft" → ${draftPath}；backlinks 含 draft-q.md → back-q.md`,
+      evidence: `simple 搜索命中带 context（${hit.matches.length} match，req=${simple.requestId}）；JsonLogic frontmatter.status=="draft" → ${draftPath}；backlinks 含 back-q.md → ${draftPath}（back-q.md 链接 draft-q.md）`,
     };
   });
 
