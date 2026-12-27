@@ -10,6 +10,7 @@
 - [前置条件](#前置条件)
 - [快速开始：安装并完成第一次写入](#快速开始安装并完成第一次写入)
 - [接入 Multica（MCP）](#接入-multica-mcp)
+- [一键创建 Obsidian 智能体小队](#一键创建-obsidian-智能体小队)
 - [配置参考](#配置参考)
 - [安全默认与命令白名单](#安全默认与命令白名单)
 - [常用操作速查](#常用操作速查)
@@ -288,6 +289,23 @@ curl -sS -X POST \
 ```
 
 MCP 协议为 JSON-RPC 2.0 over Streamable HTTP：`POST` 调用，`GET` 为 SSE 流，`DELETE` 关闭会话。支持 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`（`obsidian://local-rest-api/openapi.yaml`）、`prompts/list`。
+
+## 一键创建 Obsidian 智能体小队
+
+`templates/squad/` 的 4 个 agent + 1 个 squad 与 E6 巡检 autopilot 可用仓库自带脚本在目标 Multica 工作区一条命令幂等创建（Node.js 20+，零依赖）：
+
+```bash
+# 预览：只打印计划，不修改工作区
+node scripts/multica/provision-ignis-squad.mjs --dry-run \
+  --runtime-id <runtime-id> --ignis-url https://ignis.example.com --vault <vault-id>
+
+# 执行：导入 3 个 skill、创建 workspace MCP ignis、4 个 agent（绑定 skill、挂载 MCP、注入 IGNIS_API_KEY）、squad 名册、E6 autopilot，并校验结果
+node scripts/multica/provision-ignis-squad.mjs --apply \
+  --runtime-id <runtime-id> --ignis-url https://ignis.example.com --vault <vault-id> \
+  --ignis-key-file ./ignis.env --with-autopilot
+```
+
+脚本对已存在的对象复用或更新，重复运行不产生重复对象；密钥只从环境变量 `IGNIS_API_KEY` 或 0600 文件读取，不写入仓库、日志或命令行。workspace MCP 库与 agent `custom_env` 需要 workspace owner/admin（或 agent owner）会话，其余对象可用普通会话创建；受阻步骤会如实报告并以非零退出。全部参数、权限要求、退出码与排障用手工步骤见 [`templates/squad/README.md`](templates/squad/README.md)，或运行 `node scripts/multica/provision-ignis-squad.mjs --help`。
 
 ## 配置参考
 
@@ -612,6 +630,7 @@ npm run check          # JS 语法检查（POSIX find；请在 Linux/macOS 下�
 - 与上游的差异（安全门、确认门、公共扩展路由默认关闭、`ifMatch` 409 映射等）与上游同步步骤记录在 `plugins/obsidian-ignis-rest-api/FORK.md`。
 - `tests-v1/catalog.test.js` 断言：81 个 op（79 个固定 MCP 工具 = 上游 18 + 新增 61）、73/73 v1 矩阵格全覆盖、无 v2 或负向入口、无 eval/exec/proxy op。
 - 浏览器侧新增的 companion 方法（Bases 查询、插件启停、命令交互检测、适配器宿主）在 `tests-v1/` 中经模拟桥验证；真实 Ignis 标签页的端到端验证由 DEV-153 负责。
+- 小队编排脚本（`scripts/multica/provision-ignis-squad.mjs`）的离线测试在仓库根目录运行：`node --test scripts/multica/tests/*.test.mjs`（用假 `multica` CLI 验证 dry-run、创建、幂等、权限失败与密钥不外泄；CI 中为 `Provisioning script tests` 任务）。
 
 ## 文档与记录
 
