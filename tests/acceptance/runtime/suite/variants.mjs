@@ -194,4 +194,100 @@ export async function run(ctx, state = {}) {
       await pctx.close();
     }
   });
+
+  // ---------- X-RO-2: read-only extension gate (needs the ro variant tab online) ----------
+  await extraCell('X-RO-2', async () => {
+    const rv = openVariant(env, 'IGNIS_QA_VARIANT_RO_ENV_FILE');
+    if (!rv.ctx) return { result: 'BLOCKED', evidence: `只读变体未配置（${rv.reason}）` };
+    const rctx = rv.ctx;
+    try {
+      const plugins = await rctx.rest('GET', '/plugins');
+      if (plugins.status === 503 && plugins.json && plugins.json.errorCode === 50301) {
+        return {
+          result: 'BLOCKED',
+          evidence: `ro 变体 bridge 离线（GET /plugins → 503/50301，req=${plugins.requestId}）；扩展路由/工具只读门需 8081 在线 tab（online.ps1 -Name ro）`,
+        };
+      }
+      rctx.assertOk(plugins, 'ro GET /plugins');
+      const ext = await rctx.rest('GET', '/extensions');
+      rctx.assertOk(ext, 'ro GET /extensions');
+      assert.ok(ext.json.extensions.some((e) => e.id === 'qa-test-ext'), `ro /extensions 未含 qa-test-ext：${JSON.stringify(ext.json.extensions).slice(0, 200)}`);
+      const echo = await rctx.rest('GET', '/qa-test-ext/echo?msg=hello-ro');
+      rctx.assertError(echo, 403, 40301, 'ro extension.route');
+      const allowed = await rctx.client.callTool('ext_qa_echo', { text: 'hi-ro' });
+      assert.equal(allowed && allowed.ok, true, `ro MCP ext_qa_echo（readOnlyHint=true）应放行：${JSON.stringify(allowed).slice(0, 200)}`);
+      assert.equal(allowed.echo, 'hi-ro');
+      const denied = await rctx.mcp('ext_qa_mutate', { value: 'x' });
+      assert.equal(denied.isError, true, `ro MCP ext_qa_mutate（readOnlyHint=false）应拒绝：${JSON.stringify(denied.body).slice(0, 200)}`);
+      assert.equal(denied.body.errorCode, 40301);
+      return {
+        evidence: `readOnly=true（ro 变体，8081 在线）：扩展路由 GET /qa-test-ext/echo → 403/40301（op=extension.route，fail-closed，req=${echo.requestId}）；MCP ext_qa_echo（readOnlyHint=true）放行 echo=hi-ro；MCP ext_qa_mutate（readOnlyHint=false）→ isError 40301（op=extension.tool，req=${denied.requestId}）；「缺注解即拒」由 in-process gates.test.js 覆盖（夹具两工具均带注解）`,
+      };
+    } finally {
+      await rctx.close();
+    }
+  });
+
+  // ---------- AC-E7: per-vault plugin enable/disable via Ignis management routes ----------
+  await extraCell('AC-E7-lifecycle', async () => {
+    const pv = openVariant(env, 'IGNIS_QA_VARIANT_POLICY_ENV_FILE');
+    if (!pv.ctx) return { result: 'BLOCKED', evidence: `policy 变体未配置（${pv.reason}）` };
+    const pctx = pv.ctx;
+    const target = 'ignis-qa-variant-policy-del';
+    const ignis = async (action) => {
+      const r = await fetch(`${pv.config.origin}/api/plugins/local-rest-api/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vault: target }),
+      });
+      let body = null;
+      try {
+        body = await r.json();
+      } catch {
+        // non-JSON body
+      }
+      return { status: r.status, body };
+    };
+    let disabled = false;
+    try {
+      const before = await pctx.rest('GET', '/vaults');
+      pctx.assertOk(before, 'policy baseline /vaults');
+      assert.ok(before.json.vaults.includes(target), `baseline /vaults=${JSON.stringify(before.json.vaults)}`);
+      const dis = await ignis('disable');
+      disabled = true;
+      assert.equal(dis.status, 200, `Ignis disable status=${dis.status}`);
+      assert.deepEqual(dis.body, { ok: true });
+      const afterDis = await pctx.rest('GET', '/vaults');
+      pctx.assertOk(afterDis, 'policy /vaults after disable');
+      assert.ok(!afterDis.json.vaults.includes(target), `disable 后 /vaults 仍含 ${target}：${JSON.stringify(afterDis.json.vaults)}`);
+      const gone = await pctx.rest('GET', `/vaults/${target}`);
+      pctx.assertError(gone, 404, 40401, 'disabled vault info');
+      const other = await pctx.rest('GET', `/vaults/${pv.config.qaVault}`);
+      pctx.assertOk(other, 'other enabled vault unaffected');
+      const en = await ignis('enable');
+      disabled = false;
+      assert.equal(en.status, 200, `Ignis enable status=${en.status}`);
+      assert.deepEqual(en.body, { ok: true });
+      const afterEn = await pctx.rest('GET', '/vaults');
+      pctx.assertOk(afterEn, 'policy /vaults after enable');
+      assert.ok(afterEn.json.vaults.includes(target), `enable 后 /vaults=${JSON.stringify(afterEn.json.vaults)}`);
+      const back = await pctx.rest('GET', `/vaults/${target}`);
+      pctx.assertOk(back, 'vault info after enable');
+      const sp = await pctx.rest('GET', '/server/plugins');
+      const plug = sp.json.items.find((p) => p.id === 'local-rest-api');
+      assert.ok(plug && Array.isArray(plug.enabledVaults) && plug.enabledVaults.includes(target), `enabledVaults=${JSON.stringify(plug && plug.enabledVaults)}`);
+      return {
+        evidence: `经 Ignis 管理路由按 vault 启停（policy 变体 8082）：POST /api/plugins/local-rest-api/disable {vault:${target}} → 200 {ok:true}；disable 后 enabledVaults 移除该 vault、GET /vaults=${JSON.stringify(afterDis.json.vaults)}、GET /vaults/${target} → 404/40401，默认 vault 仍 200（按 vault 隔离，req=${afterDis.requestId}）；POST /api/plugins/local-rest-api/enable → 200 {ok:true}；恢复：/vaults 含 ${target}、vault info 200（req=${back.requestId}）、/server/plugins enabledVaults=${JSON.stringify(plug.enabledVaults)}`,
+      };
+    } finally {
+      if (disabled) {
+        try {
+          await ignis('enable');
+        } catch {
+          // best effort restore
+        }
+      }
+      await pctx.close();
+    }
+  });
 }
