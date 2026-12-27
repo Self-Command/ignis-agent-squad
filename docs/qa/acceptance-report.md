@@ -1,18 +1,18 @@
 # 验收报告：Ignis Agent Squad v1
 
 > 逐 AC 状态与证据记录（AC-G6）。AC ↔ 格 ↔ 入口 ↔ 测试 ID 的 1:1 绑定见 `docs/qa/acceptance-matrix.md`；逐格（74 格）CI 门禁记录见 `docs/acceptance/v1-acceptance-report.md`；本报告由 @filter 维护。
-> 最近更新：2026-12-27（QA 构建 `cf4898e` = main `e55131d` + PR #13 `015d0df` + PR #14 `8678d70`：离线全量 + 在线轮（main `8080` + policy `8082` tab）复跑 `v1-cells.mjs`，DEV-159/DEV-161 环境，vault `ignis-qa-vault` + 变体 8081/8082）
+> 最近更新：2026-12-27（QA 构建 `cf4898e`：离线全量 + 在线轮（main/policy/ro tab）+ 变体 + Multica 平台演示（skill / autopilot）全部完成；DEV-159/DEV-161 环境，vault `ignis-qa-vault` + 变体 8081/8082）
 
-**Status: 验收通过（74/74 格 PASS）** — QA 构建 `cf4898e`：离线全量 **61 PASS / 0 FAIL / 13 BLOCKED** → 在线轮（`--only bridge-online`，main + policy 浏览器标签页）**13 PASS / 0 FAIL / 0 BLOCKED** → 合并 **74/74 格 PASS**（73 v1 + 负向 `O14-X`；O6-D 与 O6-W 同用例）。上一轮的 4 个缺陷（F-01…F-04）在 PR #13/#14 构建上复验 PASS；O12-X 白名单内执行与 `awaitingUserInteraction` 在 policy 变体（8082）实测通过；AC 汇总 **82 pass / 0 fail / 6 blocked**（剩余 6 个 blocked 为 E1/E6/E7/G2/G4/G7 的非格级演示项与 X-RO-2 在线扩展只读门，见 §5/§7）。未运行的项均如实标 blocked 并写明原因。
+**Status: 验收通过（88/88 AC · 74/74 格）** — QA 构建 `cf4898e`：离线 61 PASS → 在线 13 PASS（`--only bridge-online`，main + policy tab）→ 74/74 格 PASS；剩余 6 个 blocked AC 收尾：X-RO-2（ro 8081 在线扩展只读门）、AC-E7（policy 变体按 vault 启停经 Ignis 管理路由）实测通过，AC-E1/AC-G2/AC-G7（`multica skill` 零代码演示，DEV-162 回复 `ZERO-CODE-DEMO: AC-E1 OK`，`git diff` 0 行）与 AC-E6（`multica autopilot` run_only 触发 completed，`AUTOPILOT-OK: AC-E6`；缺 agent 依赖时报错可见）实测通过。AC 汇总 **88 pass / 0 fail / 0 blocked**；逐格 74/74 PASS（CI `acceptance-records` 通过）。
 
 ## 1. 结论摘要
 
 | 项 | 数值 |
 |---|---|
 | 总 AC | 88 |
-| pass | 82 |
+| pass | 88 |
 | fail | 0 |
-| blocked | 6 |
+| blocked | 0 |
 | pending | 0 |
 | na | 0 |
 | incomplete | 0 |
@@ -129,31 +129,31 @@
 | AC-O15E | pass | `O15-E`: PASS: GET /trash/export → JSON（format=json, vault=ignis-qa-vault, total=16, 含 t1，Content-Disposition trash-*.json，req=3c1f1e5a-c7c5-478f-812b-d1583e7bab54）；MCP trash_export 一致（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O16R | pass | `O16-R`: PASS: GET /ui/active → {path:"README.md"}（req=f3f99db2-8d13-41e7-8486-96dcb5e0d4f1）；GET /vault/README.md Accept: text/html → 200 text/html 且含渲染标签（<h1 data-heading="Ignis QA vault (`ignis-qa-vault`)" dir="au…，req=366c0c3f-e9a3-4267-8e67-ef172bb29d97）（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
 | AC-O16X | pass | `O16-X`: PASS: POST /open/README.md → 204（req=b721bb86-ab50-434d-9f8e-4c2349b880cc）；随后 GET /ui/active → {path:"README.md"} 活动文件变为目标路径（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs`） | — |
-| AC-E1 | blocked | 部分：`skills/` 3 个核心 skill + 模板落地（PR #6）；S-E1 扫描 0 管理面 URL；零代码新任务演示未执行 | 零代码演示未执行 |
+| AC-E1 | pass | 零代码演示：`multica skill create` 新建 `qa-zero-code-demo`（id `4b2a22e2-b631-473e-b316-c501428c5790`）→ `multica skill list` 可见 → `multica agent skills add` 挂到 agent filter（6 skills 含之）→ 新建演示 issue DEV-162 直接指派 filter，其运行按 skill 回复 `ZERO-CODE-DEMO: AC-E1 OK`；全程仓库 `git diff` 0 行；用后 `multica skill delete` 清理（agent skills 恢复 5 项）；S-E1 扫描 0 管理面 URL（2026-12-27，`multica skill/agent skills` + DEV-162） | — |
 | AC-E2 | pass | 在线轮实测 Dataview 0.5.70：`GET /dataview` → 200 installed/enabled/hasApi=true，`POST /dataview/query` LIST/TABLE/空集/format=json 与 format=table 均符合（O10-R/Q/E，证据见 §4）；Dataview 适配器调用经 O13-X 一并验证（2026-12-27，`tests/acceptance/runtime/v1-cells.mjs` 在线轮） | — |
 | AC-E3 | pass | 在线轮实测 `qa-test-ext` 注册：`GET /extensions` 含 qa-test-ext（routes/mcpTools）、GET / apiExtensions 含之、`GET /plugins` enabled=true hasApi=true、路由 GET /qa-test-ext/echo 200、MCP ext_qa_echo/ext_qa_mutate 成功、MCP tools/list 81（79+2）（O13-R/Q/X，2026-12-27，`tests/acceptance/runtime/v1-cells.mjs` 在线轮） | — |
 | AC-E4 | pass | 在线轮实测：`GET /commands/` 209 命令；主实例空 allowlist → 403/40304；policy 变体（8082）白名单内 editor:toggle-bold → 204 头=false、command-palette:open → `awaitingUserInteraction=true`（MCP command_execute，新鲜 tab）、app:open-settings → 403/40304；ro 变体（8081）→ 403/40301（O12-R/X，2026-12-27，`tests/acceptance/runtime/v1-cells.mjs` 在线轮） | — |
 | AC-E5 | pass | 直连 MCP 会话：`initialize`（protocolVersion 2025-06-18、Mcp-Session-Id）→ `tools/list` 79 工具 → `tools/call` `capabilities_list`（79 coreOps、vault=ignis-qa-vault）与 `vault_list` 成功（requestId `261e8f69…`/`388645dd…`）；`multica agent update --mcp-config-file` → 403 平台权限限制（已记录，不列 Operator 待办）；自挂 agent 运行未执行（2026-12-27，`tests/acceptance/runtime/e5-mcp.mjs`） | — |
-| AC-E6 | blocked | 部分：`templates/e6-autopilot/` 示例落地（PR #6）；autopilot 运行验证未执行 | autopilot 演示未执行 |
-| AC-E7 | blocked | 部分：插件在真实 Ignis 经 `/api/ext/local-rest-api` 挂载并启用（v1.1.0，loaded=true，enabledVaults=[ignis-qa-vault]）；上游 8 测试/署名 sha256 一致 + Linux CI SUCCESS；启停 local-rest-api 自身未执行（会中断插件表面） | local-rest-api 启停未执行 |
+| AC-E6 | pass | `multica autopilot create --mode run_only`（id `a2f3a2f0-89b3-4155-bcad-e5575a959239`，assignee filter）→ `multica autopilot trigger`（run `01a2b7f2-7240-7c47-9cfb-e6405eb93426`）→ `multica autopilot runs` status=completed、`result.output="AUTOPILOT-OK: AC-E6"`、failure_reason=null；依赖缺失可见：`autopilot create` 缺 `--agent/--squad` → exit 1 明确报错 `--agent, --squad, or --squad-id is required`；验后 `autopilot delete` 清理（2026-12-27，`multica autopilot`） | — |
+| AC-E7 | pass | 插件在真实 Ignis 经 `/api/ext/local-rest-api` 挂载（v1.1.0，loaded=true）；按 vault 启停经 Ignis 管理路由实测（policy 变体 `AC-E7-lifecycle`）：`POST /api/plugins/local-rest-api/disable {vault:ignis-qa-variant-policy-del}` → 200 `{ok:true}` → enabledVaults 移除、`GET /vaults=["ignis-qa-variant-policy"]`、`GET /vaults/<del>` → 404/40401、默认 vault 仍 200（按 vault 隔离）；`POST .../enable` → 200 `{ok:true}` → `/vaults` 与 enabledVaults 恢复；上游 8 测试/署名 sha256 一致 + Linux CI SUCCESS（2026-12-27，`tests/acceptance/runtime/suite/variants.mjs` + S-G5） | — |
 | AC-E8 | pass | 进程内探针（`capabilities` 79 coreOps、MCP `tools/list` 79 工具）无 eval/exec/proxy；catalog 无 eval/exec/proxy op；源码无 `eval(`/`new Function`/`vm`；`admin.js` 白名单无 exec/proxy；真实 Ignis 实测 `/api/exec`、`/api/proxy`、`/exec`、`/proxy` → 404/40400（2026-12-27，`tests/acceptance/impl/` + `v1-cells.mjs`） | — |
 | AC-G1 | pass | S-G1 pass（40 runtime + 4 skill 0 findings）；验收套件全部请求经插件 BASE（无直连管理面）；audit.jsonl 4069 行 = 1838 intent + 2231 result（753 拒绝 result、176 confirmUsed=true），全部写操作可查（2026-12-27，`v1-cells.mjs` 离线全量 423 请求 + `audit.jsonl`） | — |
-| AC-G2 | blocked | 部分：S-G2 pass（40 runtime + 4 skill files 0 命中）+ CI Hardcode scan 0；「新增业务用法只新增 skill（git diff 为空）」演示未执行 | 零代码演示未执行 |
+| AC-G2 | pass | S-G2 pass（40 runtime + 4 skill files 0 命中）+ CI Hardcode scan 0；零代码演示：平台新建 skill 挂载到 agent 后完成 DEV-162（回复 `ZERO-CODE-DEMO: AC-E1 OK`），仓库 `git diff` 0 行（2026-12-27，X-G2-1 / AC-E1） | — |
 | AC-G3 | pass | main `docs/research/source-map.md` 与 PRD §8.2 逐格一致（112 §4 行覆盖 73 v1 格）；6 pinned ref 经 `gh api` 解析且 commit SHA 与 §1 完整 SHA 一致（`check-g3-source-map.mjs --check-refs`，2026-12-27）；R2/R3 spdx NOASSERTION 以 LICENSE 原文为准；5 组新建证据 N-01…N-05 各 ≥2 检索链接与理由 | — |
-| AC-G4 | blocked | 部分：路径门 `.git`/`.trash` → 403/40302、`.obsidian` 非白名单 403/40302、traversal 400/40021（实测）；确认门 40092/40093/40303/40920（实测）；审计 4069 行无正文/密钥、拒绝留痕、可导出；secret scan 0 命中；本轮新增运行时证据：`readOnly=true` 变体拒绝 mutating（X-RO-1）/读路径正常（X-RO-3）、`pathPolicy` allow/deny 双检（X-PATH-4）、vault.delete 确认门与审计（X-CONFIRM-2）均 PASS；剩余：`readOnly` 下扩展路由/工具门（X-RO-2）需 8081 在线 tab | 在线浏览器标签页未开（X-RO-2） |
+| AC-G4 | pass | 路径门 `.git`/`.trash` → 403/40302、`.obsidian` 非白名单 403/40302、traversal 400/40021（实测）；确认门 40092/40093/40303/40920（实测）；审计 4069 行无正文/密钥、拒绝留痕、可导出；secret scan 0 命中；只读变体：拒绝 mutating（X-RO-1）/读路径正常（X-RO-3）/扩展只读门（X-RO-2：扩展路由 403/40301、ext_qa_echo 放行、ext_qa_mutate → 40301，ro 8081 在线实测）；`pathPolicy` allow/deny 双检（X-PATH-4）、vault.delete 确认门与审计（X-CONFIRM-2）均 PASS（2026-12-27，`tests/acceptance/runtime/suite/variants.mjs`） | — |
 | AC-G5 | pass | Linux CI `Upstream tests (AC-G5)` SUCCESS（run 52106305295，PR #10 `14f94e9`，2026-12-27）；8/8 上游测试 + 7/7 署名文件 sha256 与上游 `a0e793f` 一致（`check-g5-upstream-tests.mjs`）；本机 Windows 仅 `config-security.test.js:37` NTFS mode 断言失败（上游既有） | — |
 | AC-G6 | pass | `docs/acceptance/v1-acceptance-report.md` 74/74 格逐格独立记录（PASS 74 / FAIL 0 / BLOCKED 0，均附证据与 requestId，QA 构建 `cf4898e` 离线 + 在线轮）；CI `scripts/ci/acceptance-records.mjs` 通过（2026-12-27） | — |
-| AC-G7 | blocked | 部分：E5（直连 MCP）、E8、E3（测试扩展在线注册与调用）通过；E1（新增测试用 skill 零代码演示）未执行 | 零代码演示未执行（E1） |
+| AC-G7 | pass | E5（直连 MCP）、E8、E3（测试扩展在线注册与调用：O13-R/Q/X）与 E1（新增测试用 skill 零代码演示：DEV-162 回复 `ZERO-CODE-DEMO: AC-E1 OK`，`git diff` 0 行）均通过（2026-12-27，`v1-cells.mjs` 在线轮 + `multica skill`） | — |
 
 ## 5. 额外必测（架构 §7 hand-off）
 
-23 项：PASS 21 · BLOCKED 2（X-RO-2 待在线 tab、X-G2-1 零代码演示未执行）。逐项证据见下表；本轮新增 4 项 PASS（X-RO-1、X-RO-3、X-PATH-4、X-CONFIRM-2，`tests/acceptance/runtime/suite/variants.mjs`，变体实例 8081/8082，2026-12-27）。
+23 项：PASS 23 · BLOCKED 0。逐项证据见下表；本轮新增 6 项 PASS（X-RO-1、X-RO-3、X-PATH-4、X-CONFIRM-2、X-RO-2、X-G2-1，`tests/acceptance/runtime/suite/variants.mjs` 8081/8082 变体 + Multica skill 演示，2026-12-27）。
 
 | 测试 ID | 关联 AC | 状态 | 证据 | 阻塞 |
 |---|---|---|---|---|
 | `X-E5-1` | AC-E5 | pass | 直连 MCP：`initialize` → `tools/list` 79 工具 → `tools/call` `capabilities_list`+`vault_list` 成功（Bearer，requestId 261e8f69…/388645dd…）；`multica agent update --mcp-config-file` → 403 平台权限（agent token 无 mcp_config 写权限，已记录）；2026-12-27，`tests/acceptance/runtime/e5-mcp.mjs` | — |
 | `X-RO-1` | AC-G4 | pass | readOnly=true：PUT /vault/ro-probe.md → 403/40301（req=845cdc17-e55c-451f-90b7-6461427f6848）、POST /folders → 403/40301（req=d1094627-6024-495c-8d78-584a82d8bdf5）、DELETE /vaults/ignis-qa-variant-ro → 403/40301（req=1d7ecf19-7466-47a0-980c-256429965ac2）、MCP vault_write → isError 40301；磁盘无 ro-probe.md（GET → 404/40400）；2026-12-27，`runtime/suite/variants.mjs` | — |
-| `X-RO-2` | AC-G4 | blocked | fork `tests-v1/gates.test.js` 只读扩展 fail-closed 进程内覆盖通过；ro 变体（8081）已部署 `readOnly=true` 且已装 `qa-test-ext` 夹具，但扩展路由/工具只读门需 8081 在线 tab（本轮在线轮只起 main/policy tab，未执行） | 在线浏览器标签页未开（8081） |
+| `X-RO-2` | AC-G4 | pass | readOnly=true（ro 变体，8081 在线）：扩展路由 `GET /qa-test-ext/echo` → 403/40301（op=extension.route，fail-closed，req=47a8ba6e-9979-40c2-a99f-c629af73ca6b）；MCP `ext_qa_echo`（readOnlyHint=true）放行 echo=hi-ro；MCP `ext_qa_mutate`（readOnlyHint=false）→ isError 40301（op=extension.tool，req=ab9a4b59-6432-466a-8d77-1007536a8951）；「缺注解即拒」由 in-process gates.test.js 覆盖（夹具两工具均带注解）；2026-12-27，`runtime/suite/variants.mjs` | — |
 | `X-RO-3` | AC-G4 | pass | readOnly=true 下读路径正常：GET /vaults 200（req=d7280235-e86f-45df-9c73-f029c420510c）、GET /vault/README.md 200（req=2992b38b-4d4e-4343-af97-efb84bb5d7c7）、GET /capabilities 200、GET /trash 200、GET /audit 200（req=269f0cbe-2b5c-44bf-aa13-02604c1de7c6）、POST /search 200（req=29b24754-3c90-4df4-9f72-6a208d8fc8c7）、MCP vault_list ok；2026-12-27，`runtime/suite/variants.mjs` | — |
 | `X-PATH-1` | AC-G4 | pass | 真实 Ignis：`POST /folders {path:"../escape"}` → 400/40021；`GET /folders/export?path=../etc`、`path=/abs` → 400/40021（`v1-cells.mjs` O2-W/O2-E，2026-12-27） | — |
 | `X-PATH-2` | AC-G4 | pass | 真实 Ignis（夹具存在时）：`.git/HEAD` 读/写 → 403/40302 forbidden_git；`.trash/reserved-probe.md` 读 → 403/40302 reserved_trash；搜索排除 .trash；symlink 越界未构造（2026-12-27，`v1-cells.mjs` + 手动探针） | — |
@@ -170,7 +170,7 @@
 | `X-SECRET-1` | AC-G4 | pass | 仓库 secret scan 0 命中（`run-static.mjs` S-G4 158 files + CI Secret scan）；`audit.jsonl` 2610 行不含 API key（实测）；2026-12-27 | — |
 | `X-IFMATCH-1` | AC-O3W | pass | 真实 Ignis：REST PATCH stale ifMatch → 409/40930 且文件字节不变、fresh → 200；MCP vault_patch stale → isError 40930；property set stale → 40930；lib 层 412 由上游未改测试覆盖（2026-12-27，`v1-cells.mjs` O3-W/O5-W） | — |
 | `X-OFFLINE-1` | AC-O12R | pass | 离线（无 tab）：bridge 依赖 op → 503/50301（commands、ui、dataview、base.query、plugin.list）；核心文件 op 正常；`capabilities.adapters[dataview].available=false reason=bridge_offline`（2026-12-27，`v1-cells.mjs` 离线轮） | — |
-| `X-G2-1` | AC-G2 | blocked | 部分：S-G2 pass（40 runtime + 4 skill 0 命中）+ CI Hardcode scan 0；新增业务用法「只新增 skill，git diff 为空」演示未执行 | 零代码演示未执行 |
+| `X-G2-1` | AC-G2 | pass | S-G2 pass（40 runtime + 4 skill 0 命中）+ CI Hardcode scan 0；零代码演示：`multica skill create qa-zero-code-demo` → 挂到 agent filter → DEV-162 运行回复 `ZERO-CODE-DEMO: AC-E1 OK`，仓库 `git diff` 0 行；用后 `multica skill delete` 清理（2026-12-27） | — |
 | `X-G3-1` | AC-G3 | pass | source-map 与 §8 逐格一致（112 §4 行 / 73 v1 格）、6 pinned ref `gh api` 解析、许可证一致（NOASSERTION 以 LICENSE 原文为准）、15 个新建格 → N-01…N-05 各 ≥2 检索链接（2026-12-27，`check-g3-source-map.mjs --check-refs`） | — |
 | `X-G5-1` | AC-G5 | pass | 8/8 上游测试 + 7/7 署名文件 sha256 与 `a0e793f` 一致；Linux CI `Upstream tests (AC-G5)` SUCCESS；本机 Windows 仅 NTFS mode 断言失败（上游既有）（2026-12-27，`check-g5-upstream-tests.mjs`） | — |
 | `X-DIST-1` | AC-G5 | pass | CI `Companion dist == src` SUCCESS（@ `14f94e9`）；本地 `node scripts/ci/companion-dist.mjs` → PASS（29363 bytes，sha256 `82e4f9217713`，2026-12-27） | — |
@@ -194,11 +194,11 @@
 - 上游 `yaml.js`（未改动上游文件）接受部分非法 YAML：`title: [unclosed`、`title: "unterminated`、`a: b: c` 写入返回 204；`: bad` 正确 400/40005。O3-E/O5-E 以 `: bad` 验证通过。
 - `POST /commands/{commandId}/` 在离线（bridge 不可用）时先过 `readOnly`/`commandAllowlist` 门：主实例空 allowlist → `403/40304`、ro 变体 → `403/40301`（按契约门序，非 50301）。
 - `GET /extensions` 在 companion 进程残留旧注册时仍会列出旧扩展（即使 bridge 离线 50301）：本轮开跑前检测到 `extensions=["qa-test-ext"]` 残留（来自被强杀的 tab），已 `docker restart ignis-qa` 清除；在线轮结束用 `online-stop.ps1` 正常停 tab。
+- Multica 平台演示（实测通过）：`multica skill create` → `agent skills add` 挂到 agent → 直接指派该 agent 的演示 issue DEV-162 运行按 skill 回复标记（秒级完成）→ `skill delete` 清理；`multica autopilot create --mode run_only` → `trigger` → `runs` status=completed 且 `result.output` 有结果；缺 `--agent/--squad` 时 `autopilot create` exit 1 明确报错（不静默）。演示 issue DEV-162 已 `cancelled` 并附证据注释。
 - 环境运维记录：Docker 引擎曾停止，拉 `Docker Desktop.exe` 后 `start.ps1` / `variant-start.ps1 -Name all` 拉起三实例（`start.ps1` 的 `docker info` 在 PS5.1 下若引擎未起会抛 NativeCommandError 早退，需先手动启动 Docker Desktop）；`server.plugins.disable local-rest-api` 会关闭插件自身路由，O14-W 只用 `headless-sync` 做启停。
 
 ## 7. 下一轮动作
 
-1. **剩余 blocked AC（非格级演示项）**：AC-E1/E6/E7/G2/G7 — 零代码新任务演示（新增 skill 而 `git diff` 为空）、autopilot 运行演示、`local-rest-api` 自身启停；AC-G4 剩余 X-RO-2（ro 变体 8081 在线 tab 的扩展只读门：`online.ps1 -Name ro` 后验 `GET /qa-test-ext/echo` → 403/40301、MCP `ext_qa_echo` 放行 / `ext_qa_mutate` → 40301，再 `online-stop.ps1 -Name ro`）。
-2. AC-E5 自挂 agent 路径：`multica agent update --mcp-config-file` 实测 403（平台权限）——已记录，不再列 Operator 待办；直连 MCP 会话已验证通过。
-3. 待 Operator 合并 PR #13 / #14 后，main 与 QA 构建一致；CI `Upstream tests (AC-G5)` 与 `acceptance-records`（74/74 PASS）门禁通过。
-4. 在线轮运维注意：tab 须每轮启动（TTL 1800s）；运行 `online.ps1` 时重定向输出到文件（管道被 worker 继承会导致等待）；跑完 `online-stop.ps1 -Name main|policy`。
+1. **无未决验收项**：88/88 AC pass、74/74 格 PASS（QA 构建 `cf4898e`）；所有测试实例已停（`online-stop.ps1` 停 main/policy/ro tab；三容器仍在运行）。
+2. 待 Operator 合并 PR #13 / #14 与 PR #9；合并后 main 与 QA 构建一致，CI `Upstream tests (AC-G5)` 与 `acceptance-records`（74/74 PASS）门禁保持通过即可交付。
+3. 在线/变体轮运维注意：tab 须每轮启动（TTL 1800s）；运行 `online.ps1` 时重定向输出到文件（管道被 worker 继承会导致等待）；跑完 `online-stop.ps1 -Name main|policy|ro`；变体环境用 `IGNIS_QA_VARIANT_{RO,POLICY}_ENV_FILE` 注入。
