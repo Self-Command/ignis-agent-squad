@@ -18,12 +18,13 @@ Owner: @valve · Date: 2026-12-27
 | REST base | `{IGNIS_ORIGIN}/api/ext/local-rest-api`（下称 `BASE`；下文路径均相对 `BASE`） |
 | MCP endpoint | `POST {BASE}/mcp/`（JSON-RPC 2.0 over Streamable HTTP；`GET` 为 SSE 流，`DELETE` 关闭会话） |
 | REST 路径风格 | 复数名词资源（`/vaults`、`/folders`、`/properties`、`/tags`、`/bases`、`/plugins`、`/trash`、`/server`）；真正的动作使用子路径（`/vaults/{vault}/refresh`、`/folders/move`、`/trash/restore`）；HTTP 方法语义：`GET` 读、`PUT` 整替换/设置、`POST` 创建/动作、`PATCH` 局部改、`DELETE` 删 |
-| 已有上游路由 | `/vault/{path}`、`/active/{target}`、`/tags/`、`/commands/`、`/commands/{commandId}/`、`/search/simple/`、`/search/`、`/open/{path}`、`/vaults`、`/mcp/`、`/openapi.yaml`、`/` 原样保留（语义见各对象节） |
+| 已有上游路由 | `/vault/{path}`、`/active` 与 `/active/{target}`、`/tags/`、`/commands/`、`/commands/{commandId}/`、`/search/simple/`、`/search/`、`/open/{path}`、`/vaults`、`/mcp/`、`/openapi.yaml`、`/` 原样保留（语义见各对象节；`/active/*` 全方法映射见 §6.3.1） |
 | 路径参数 | 新对象端点用 query 参数 `?path=<vault 相对路径>` 寻址（避免路径段编码歧义）；上游 `/vault/{path}` 保持路径段形式 |
 | 保留顶层前缀 | `vaults` `vault` `folders` `properties` `tags` `graph` `canvas` `base` `bases` `dataview` `plugins` `commands` `search` `trash` `server` `extensions` `capabilities` `audit` `ui` `open` `active` `mcp`。内置 catalog 路由先于 ExtensionBridge 动态路由匹配；扩展不得注册这些前缀（E3，§9.3） |
 | MCP 工具命名 | 上游 18 个工具名原样保留（`vault_list` … `open_file`）；新工具 `<object>_<verb>` 蛇形，如 `folder_create`、`tag_add`、`trash_restore`、`base_query`、`plugin_list` |
-| 工具注解 | 由 op 声明派生：`readOnlyHint = !mutating`、`destructiveHint = destructive`、`idempotentHint` 按 §5 总表、`openWorldHint = false`。不手写 |
-| JSON 字段 | `snake_case`；时间戳为 Unix 毫秒（沿用上游 `stat.ctime/mtime`）或 RFC 3339（审计/备份 `ts`/`created_at`，均 UTC `Z`）；引擎版本沿用上游 `documentMap.version`（6 位十六进制字符串） |
+| 工具注解 | 两个声明位分离：① `mutating` 驱动只读门与 `readOnlyHint = !mutating`；② `confirmGate` 驱动确认门（§3.3），与 MCP `destructiveHint` **无关**。上游 18 个工具的注解**原样保留**（§1.10，含 `vault_write`/`vault_patch`/`vault_move`/`vault_copy`/`command_execute` 的 `destructiveHint:true` 与 `open_file` 的 `idempotentHint:false`）；新工具的 `destructiveHint` 声明位为 `mcpDestructiveHint`（默认 `= mutating`，覆盖写/移动/删除/执行保留 G-B 风险信号），`idempotentHint` 按 §5 总表的 `Idem` 列派生，`openWorldHint = false` |
+| JSON 字段 | **camelCase**（对齐上游 JSON 与架构 D9：`errorCode`、`targetType`、`defaultVault`、`coreOps`、`sourcePlugin`、`requestId`）；时间戳为 Unix 毫秒（沿用上游 `stat.ctime/mtime`）或 RFC 3339（审计/备份 `ts`/`createdAt`，均 UTC `Z`）；引擎版本沿用上游 `documentMap.version`（6 位十六进制字符串）。MCP 工具名、错误码常量、配置文件键保持各自既有命名风格（snake_case / UPPER_SNAKE / camelCase） |
+| 覆盖标志命名 | 新 op 一律 `overwrite`（对齐 AC-O2M 与 `base.create`/`trash.restore`）；上游兼容工具沿用上游参数名 `allowOverwrite`（`vault_move`/`vault_copy`）与 `Allow-Overwrite` 头（对应 AC-O3M）；`move` 的断链开关为新参数 `allowBrokenLinks`（REST 头 `Allow-Broken-Links`） |
 
 ### 1.2 鉴权
 
@@ -75,11 +76,14 @@ Owner: @valve · Date: 2026-12-27
 | `X-Link-Warnings` | `MOVE` 在 `Allow-Broken-Links: true` 且存在断链时 | URL 编码的 JSON 数组（与 MCP `warnings` 同构） |
 | `X-Links-Rewritten` | 离线 `MOVE` 完成链接重写时 | 重写链接数 |
 | `X-Needs-Reload` | 经通用 `PUT/PATCH /vault/{path}` 写 `.obsidian` 白名单配置时 | `true` |
+| `X-Awaiting-User-Interaction` | `POST /commands/{commandId}/`（204 响应） | `true` 或 `false`（MCP `command_execute` 另在结果体返回 `awaitingUserInteraction`） |
+
+**CORS**（扩展上游 `routes.js:56` 的允许头列表）：`Access-Control-Allow-Headers` 追加 `Allow-Broken-Links`、`X-Request-Id`、`If-Match`（上游已有）；`Access-Control-Expose-Headers` 覆盖上表全部新增响应头（上游已为 `*`）。REST 写 `OPTIONS` 预检不要求鉴权（上游行为 `204`）。
 
 ### 1.7 分页与上限
 
-- **新列表 op**：`limit`（默认 100，最大 500，除非该 op 另有约定）+ `offset`（默认 0）；响应体 `{ items, total, limit, offset, has_more }`，按稳定排序键升序（各 op 注明）。`limit > max` → `40091 VALIDATION_FAILED`（`details.field: "limit"`），不静默截断请求值。
-- **保留上游形状的分页端点**（`GET /vault/{path}` 目录、`POST /search/simple/`、`POST /search`、`GET /tags/`、`GET /commands/`）：响应体形状**不变**（上游兼容）；分页元数据走 REST 头（§1.6）与 MCP `result._meta.pagination = { total, limit, offset, has_more }`。
+- **新列表 op**：`limit`（默认 100，最大 500，除非该 op 另有约定）+ `offset`（默认 0）；响应体 `{ items, total, limit, offset, hasMore }`，按稳定排序键升序（各 op 注明）。所有新列表 op 使用同一形状：`items`（不使用 `entries`/`results`）与 `{ total, limit, offset, hasMore }`。`limit > max` → `40091 VALIDATION_FAILED`（`details.field: "limit"`），不静默截断请求值。
+- **保留上游形状的分页端点**（`GET /vault/{path}` 目录、`POST /search/simple/`、`POST /search`、`GET /tags/`、`GET /commands/`）：响应体形状**不变**（上游兼容）；分页元数据走 REST 头（§1.6）与 MCP `result._meta.pagination = { total, limit, offset, hasMore }`。
 - **为什么 offset 而非 cursor**：vault 内文件/标签/命令列表规模小（单用户自托管，PRD §2 无用量数据），上游客户端已按数组/对象消费；offset 可预测且无需服务端状态。稳定排序键保证同一次遍历不重复（并发变更下允许少量位移，标注为已知取舍）。此为契约决策 D-C3，评审可改。
 - **导出**（zip、`tag.export`、`trash.export`）：REST 流式或单次整体返回，**不分页**；MCP 返回受 1 MiB 二进制上限（zip）或 10,000 条上限约束，超限 → `41310 PAYLOAD_TOO_LARGE` + `hint` 改走 REST。
 - **MCP 二进制**：沿用 `MAX_BINARY = 1 MiB`；超限 → `41310` + `hint` 指向 REST 路径。
@@ -87,14 +91,29 @@ Owner: @valve · Date: 2026-12-27
 ### 1.8 目录、cell 与 op 的对应（catalog 约定）
 
 - **op id**：`<object>.<verb>` 小写（`vault.create`、`folder.list`、`note.patch`、`plugin.settings.set`、`dataview.query`…）。
-- **cells**：每个 op 带 `cells: string[]`，列出它提供入口的全部 v1 矩阵格（首项为主格，对应 AC 编号）。**细化了架构 D2 的单一 `cell` 字段**：同一原语被多个同族格复用时（如 `file.move` 同时是 `O3-M`/`O4-M`/`O8-M`/`O9-M` 的唯一实现），单值 `cell` 会迫使同一实现登记四次，违反「每格只有一个实现」。因此 catalog 登记 `cells` 数组，授权映射表见 §8（覆盖矩阵）；DEV-153 的 `cell ⇄ op ⇄ test` 三向核对由 `cells` 建立格到 op 的反向索引。评审项 D-C1。
+- **cells**：每个 op 带 `cells: string[]`，列出它提供入口的全部 v1 矩阵格（首项为主格，对应 AC 编号）。**细化了架构 D2 的单值 `cell` 字段**：同一原语被多个同族格复用时（如 `file.move` 同时是 `O3-M`/`O4-M`/`O8-M`/`O9-M` 的唯一实现），单值 `cell` 会迫使同一实现登记四次，违反「每格只有一个实现」。@void 评审已确认以 `cells[]` 取代架构 D2/§3.3 的 `cell`（架构勘误由 @index 在 RFC 落地）。
+  - **约束（D-C1 条件）**：`cells` 只能包含 PRD §8.2 的 73 个 v1 矩阵格；**禁止** v2 格、负向 `O14-X`、横切 AC（`G4`）。非矩阵格 op（`audit.read`）登记 `cells: []` 并另记 `ac: "AC-G4"`。
+  - **契约测试断言**：catalog 测试断言 73/73 个 v1 格均被覆盖、所有 `cells` 值属于 v1 格集合、无 v2 格出现；日志与审计统一使用 `cells: string[]` 字段（§1.9、§3.5）。
+  - 授权映射表见 §8（覆盖矩阵）；DEV-153 的 `cell ⇄ op ⇄ test` 三向核对由 `cells` 建立格到 op 的反向索引。
 - **v2 格不登记 op**：`O5-M`、`O6-M`、`O8-Q`、`O9-X`、`O11-X`、`O11-M/D`、`O16-M`、`O14-X`（负向）均无入口；调用不存在的路径 → `40400`。
 - **动态 op**：`extension.route`、`extension.tool` 由 ExtensionBridge 运行时注册（§9.3），无固定 schema，不计入 `coreOps`。
 
 ### 1.9 请求 ID 与日志
 
 - 入站 `X-Request-Id` 合法则沿用，否则生成 UUIDv4；贯穿审计 `intent`/`result` 两条记录、错误体、结构化日志。
-- 日志（`ctx.log`，stderr）：每条 `{ts, level, requestId, op, cell, transport, vault, outcome, errorCode, durationMs}`；不写请求体、文件内容、header 原值、API key。审计是持久记录（§3.5），日志是运行诊断。
+- 日志（`ctx.log`，stderr）：每条 `{ts, level, requestId, op, cells, transport, vault, outcome, errorCode, durationMs}`（`cells: string[]`，与审计字段同名同形）；不写请求体、文件内容、header 原值、API key。审计是持久记录（§3.5），日志是运行诊断。
+
+### 1.10 上游 18 个 MCP 工具注解（原样保留，verified `mcp.js:3-26`）
+
+| 工具 | readOnlyHint | destructiveHint | idempotentHint | openWorldHint |
+|---|---|---|---|---|
+| `vault_list`、`vault_read`、`vault_read_binary`、`vault_get_document_map`、`active_file_get_path`、`search_query`、`search_simple`、`tag_list`、`command_list` | true | false | true | false |
+| `vault_write`、`vault_write_binary` | false | true | true | false |
+| `vault_patch`、`vault_delete`、`vault_move`、`vault_copy`、`command_execute` | false | true | false | false |
+| `vault_append` | false | false | false | false |
+| `open_file` | false | false | false | false |
+
+> 新工具注解由声明派生（§1.1）；`confirmGate`（确认门）与 MCP `destructiveHint` 是两个独立声明位——例如 `vault_move` 的 `destructiveHint:true` 是上游原有的覆盖风险信号，而覆盖写本身不需要 `confirm`（除 `permanent=true` 的删除外）。
 
 ---
 
@@ -103,20 +122,22 @@ Owner: @valve · Date: 2026-12-27
 顺序固定（架构 D3）：
 
 ```text
-1 鉴权（40101；公共扩展路由见 §1.2、§9.3）
-2 Vault 解析（40401 / 40097 / 50300）
-3 op 解析 + 参数/schema 校验（40400 未知 op；40091 / 40094 / 40096；JSON 解析失败在传输层映射为 40094）
-4 只读门（op.mutating && config.readOnly → 40301）
-5 路径门（结构非法 40021；策略拒绝 40302）
-6 确认门（缺 confirm 40092；不等 40093；vault.delete 且 allowVaultDelete=false → 40303）
-7 功能级策略门（commandAllowlist 40304；admin.enabled=false 40306；仅对相关 op）
-8 审计 intent（写前；落盘失败 → 50305，fail-closed）
-9 handler（availability：BRIDGE_OFFLINE 50301 / PLUGIN_NOT_ENABLED 50303 / PLUGIN_NOT_INSTALLED 50304 / UPSTREAM_UNAVAILABLE 50302 / 超时 50401、50402）
-10 审计 result（outcome ok|error，errorCode，durationMs）
-11 响应
+1  鉴权（40101；公共扩展路由见 §1.2、§9.3）
+2  Vault 解析（40401 / 40097 / 50300）
+3  op 解析（按路由/工具名查 catalog；未知 op → 40400；此步不校验参数）
+4  只读门（op.mutating && config.readOnly → 40301）
+5  参数 / schema 校验（40091 / 40094 / 40096；JSON 解析失败在传输层映射为 40094；`confirm` 仅做类型校验，缺失/不等留给第 7 步）
+6  路径门（结构非法 40021；策略拒绝 40302）
+7  确认门（缺 confirm 40092；不等 40093；vault.delete 且 allowVaultDelete=false → 40303）
+8  功能级策略门（commandAllowlist 40304；admin.enabled=false 40306；仅对相关 op）
+9  审计 intent（写前；落盘失败 → 50305，fail-closed）
+10 handler（availability：BRIDGE_OFFLINE 50301 / PLUGIN_NOT_ENABLED 50303 / PLUGIN_NOT_INSTALLED 50304 / UPSTREAM_UNAVAILABLE 50302 / 超时 50401、50402）
+11 审计 result（outcome ok|error，errorCode，durationMs）
+12 响应
 ```
 
-- **拒绝也要留痕**：第 4–7 步拒绝的请求，不写 `intent`（无副作用），但写一条 best-effort 的 `result` 审计 `{phase:"result", outcome:"error", errorCode, op, cell, target}`；该写入失败不改变拒绝响应。
+- **门顺序与架构 D3 一致**：`auth → vault → readOnly → path → confirm → audit`；op 解析在只读门前（只查表），参数/schema 校验在只读门后（M2）。因此只读模式下对任何写 op 的请求——无论参数是否合法——都返回 `40301`（AC-G4 结果确定）。
+- **拒绝也要留痕**：第 4–8 步拒绝的请求，不写 `intent`（无副作用），但写一条 best-effort 的 `result` 审计 `{phase:"result", outcome:"error", errorCode, op, cells, target}`；该写入失败不改变拒绝响应。
 - 读 op 默认不写审计（`audit.reads=false`）；写 op 一定写 `intent` + `result`。`audit.read` 自身不产生读审计。
 - 新 op 登记即继承全部门；handler 内不得重复实现门逻辑。
 
@@ -126,7 +147,7 @@ Owner: @valve · Date: 2026-12-27
 
 ### 3.1 只读模式（`readOnly`，默认 `false`）
 
-- `config.readOnly === true` 时，所有 `mutating: true` op 在 handler 前返回 `403` `40301 READ_ONLY_MODE`（`details: {op, cell}`）。读/列举/搜索/导出/校验/能力自述/审计读取不受影响。
+- `config.readOnly === true` 时，所有 `mutating: true` op 在 handler 前返回 `403` `40301 READ_ONLY_MODE`（`details: {op, cells}`）。读/列举/搜索/导出/校验/能力自述/审计读取不受影响。
 - `vault.refresh` 声明 `mutating: false`（只重建 Ignis 索引缓存，不改 vault 内容）；`ui.open` 声明 `mutating: true`（改变 UI 状态，与上游注解一致）。
 - 扩展动态 op 在只读模式下 fail-closed：`extension.route` 一律 `40301`（`details.reason: "extension_route_not_readonly"`）；`extension.tool` 仅在扩展声明 `annotations.readOnlyHint === true` 时放行。评审项 D-C6。
 
@@ -141,11 +162,13 @@ Owner: @valve · Date: 2026-12-27
    - 符号链接越界：写入/删除前对父目录 `realpath` 校验必须仍在 vault 根内 → `40302`（`details.reason: "symlink_escape"`）
 3. **`.obsidian/**` 白名单**（读与写）：仅
    `community-plugins.json`、`core-plugins.json`、`appearance.json`、`types.json`、`plugins/<id>/data.json`；其余 → `40302`（`details.reason: "obsidian_not_whitelisted"`）。
-   - 经通用 `note.write`/`note.patch`/`file.move`/`file.copy` 写白名单文件时，**config 写守护**拦截：`.json` 必须是合法 JSON（否则 `40094`，不落盘）→ 旧内容先备份到 `ctx.dataDir/backups/config/<file>/<backupId>` → 原子写（临时文件 + rename）→ 响应头 `X-Needs-Reload: true`。专用 `plugin.*` / `property.types.*` op 走同一守护。
+   - 经通用 `note.write`/`file.move`/`file.copy` 写白名单文件时，**config 写守护**拦截（D-C12 条件）：`.json` 必须是合法 JSON（否则 `40094`，**不落盘**）→ 旧内容原始字节先备份 → 原子写（临时文件 + rename）→ 响应头 `X-Needs-Reload: true`。备份落点：`.obsidian/plugins/<id>/data.json` → `backups/plugins/<id>/<backupId>.json`（`plugin.backup.list` 可见）；其余白名单文件 → `backups/config/<file>/<backupId>.json`。
+   - `note.patch` 不支持 `.obsidian/**` 白名单配置（Markdown patch 语义不适用 JSON 配置）：命中 → `40091 VALIDATION_FAILED`（`details.reason: "patch_not_supported_for_obsidian_config"`），不落盘；改用 `note.write` 或 `plugin.*` / `property.types.*`（走同一写守护）。
+   - 专用 `plugin.*` / `property.types.*` op 走同一写守护与同一备份落点。
 4. **配置白名单/黑名单**：`pathPolicy.allow` 非空时路径必须匹配至少一条 glob（否则 `40302`，`reason: "not_in_allowlist"`）；`pathPolicy.deny` 追加禁止 glob（命中 → `40302`，`reason: "deny_list"`）。glob 语义与上游 JsonLogic `glob` 一致：`**` 跨段、`*` 段内、`?` 单字符。
 5. **源与目的双检**：`MOVE`/`COPY`/`folder.move`/`folder.copy`/`trash.restore` 同时检查源路径与目标路径。
 6. **不涉及路径的 op**（`vault.*`、`server.*`、`plugin.enable/disable/settings/config/backups`、`capabilities`、`audit`、`trash.purge(all)`、`dataview.query` 等）按 `op.pathScopes: []` 跳过路径门；`trash.purge(trashPath)`、`plugin.backup.*` 仍做目标校验。
-7. **列举与搜索过滤**：`folder.list`、`folder.tree`、`attachment.search`、`search.*`、`graph.*`、`link.*` 的结果**不包含** `.obsidian`、`.trash`、`.git`（与上游 `walkFiles` 跳过一致；`folder.list` 显式过滤这三项）。
+7. **列举与搜索过滤**：`folder.list`、`folder.tree`、`attachment.search`、`search.*`、`graph.*`、`link.*` 的结果**不包含** `.obsidian`、`.trash`、`.git`、`node_modules`（与上游 `walkFiles` 的 `SKIP_DIRS` 一致——`vault.js:4` 为 `.git`/`.trash`/`node_modules`，并跳过 `.obsidian`（`vault.js:72`）；`folder.list` 显式过滤这四项）。
 
 ### 3.3 确认门（`policy/confirm.js`）
 
@@ -166,10 +189,10 @@ Owner: @valve · Date: 2026-12-27
 ### 3.4 ifMatch 与并发
 
 - 唯一版本令牌：文档版本 = `sha256(文档字节 UTF-8)` 前 6 位十六进制（上游 `markdown.js:23` 的 `versionOf`）。**仅** `note.document_map` 返回 `version`；`note.read` 不返回；需要版本时先调 `vault_get_document_map`。
-- 支持 `ifMatch` 的 op：`note.patch`（REST：instruction body 或 `If-Match` 头；MCP：`ifMatch`）、`property.set`、`property.add`、`property.delete`。
+- 支持 `ifMatch` 的 op：`note.patch`（REST：instruction body 或 `If-Match` 头；MCP：`ifMatch`）、`property.set`、`property.add`、`property.delete`（REST：`If-Match` 头或 `?ifMatch=`；MCP：`ifMatch`）。
 - 不匹配 → 事务性拒绝、文件不变，**REST 返回 `409` `40930 STALE_VERSION`**（`details: {expected: ifMatch, actual: <当前 version>}`），MCP 返回同一 `errorCode`。
-  - **已知兼容接缝**：上游 lib 对 `ifMatch` 抛 `statusCode 412`，且 `tests/markdown.test.js:15` 断言 412（AC-G5）。实现保持在 lib 层 412 不变，**仅在 REST/MCP 传输层映射为 409/40930**，满足 AC-O3W（“`ifMatch` 不匹配 → 409 且文件不变”）。评审项 D-C2。
-- 其余写入 last-write-wins + 审计（PRD Q6）；`allowOverwrite`/`overwrite` 控制覆盖；冲突统一 409（`40920 DESTINATION_ALREADY_EXISTS` / `40900 CONFLICT` / `40921 FOLDER_NOT_EMPTY` / `40922 VAULT_ALREADY_EXISTS`）。
+  - **已知兼容接缝（D-C2 条件）**：上游 lib 对 `ifMatch` 抛 `statusCode 412`，且 `tests/markdown.test.js:15` 断言 412（AC-G5）。实现保持在 lib 层 412 不变，**仅在传输层单点映射** `PreconditionFailedError` → 409/40930（REST 与 MCP 共用同一映射函数），满足 AC-O3W（“`ifMatch` 不匹配 → 409 且文件不变”）。REST `PATCH /vault/{path}` 与 MCP `vault_patch` 均需传输层测试：409/40930 且文件字节不变；该偏离记入 FORK.md。
+- 其余写入 last-write-wins + 审计（PRD Q6）；覆盖标志：新 op 用 `overwrite`，上游兼容工具用 `allowOverwrite`（§1.1）；冲突统一 409（`40920 DESTINATION_ALREADY_EXISTS` / `40900 CONFLICT` / `40921 FOLDER_NOT_EMPTY` / `40922 VAULT_ALREADY_EXISTS`）。
 - **幂等性**：v1 不引入 `Idempotency-Key` 头（单小队、单用户，PRD Q6）：创建类以资源身份天然去重（已存在 → 200/409），状态设置类（`PUT`/`enable`/`set`/`restore`/`purge`）按目标状态幂等；`tag.add`/`tag.remove`/`folder.create` 显式幂等并返回 `changed/unchanged`。评审项 D-C3（与分页同属 v1 简化）。
 
 ### 3.5 审计（`audit.js`）
@@ -200,7 +223,9 @@ Owner: @valve · Date: 2026-12-27
 | `plugin.enable` / `plugin.disable` | 经 companion `app.plugins` 即时生效，`needsReload:false` | 写 `community-plugins.json`（备份 + 校验），`needsReload:true` |
 | `plugin.settings.*` / `plugin.config.*` / `plugin.backup.*`（`O11-W/E`） | 磁盘直写，`needsReload:true`（Q7：不自动重启 Ignis） | 同左，仍可用 |
 | `extension.route` / `extension.tool`（E3） | 经桥执行 | `50301`（若扩展自身已离线清理则 40400） |
-| `O1`/`O14` 管理面（回环 HTTP `127.0.0.1:${ctx.config.port}`） | 可用；回环不可达 → `503` `50302 UPSTREAM_UNAVAILABLE`，超时 → `504` `50402 UPSTREAM_TIMEOUT` | 同左（与浏览器标签页无关） |
+| `O1`/`O14` 回环管理面（`127.0.0.1:${ctx.config.port}`）：`vault.info/create/rename/delete/refresh/export`、`folder.export`、`server.*` | 可用；回环不可达 → `503` `50302 UPSTREAM_UNAVAILABLE`，超时 → `504` `50402 UPSTREAM_TIMEOUT` | 同左（与浏览器标签页无关） |
+
+补充：`admin.enabled=false` 时，上表最后一行**全部**回环依赖 op（O1 的 info/create/rename/delete/refresh/export、O2-E/O4-E 导出、O14 全部）一律 `403` `40306 ADMIN_DISABLED`——作用域是「回环适配器总开关」，不是只关 `/server/*`（M6，§3.7）。
 
 ### 3.7 配置键（`config.json` + `IGNIS_LOCAL_REST_API_*` 环境变量）
 
@@ -213,8 +238,8 @@ Owner: @valve · Date: 2026-12-27
 | `allowVaultDelete` | `false` | vault 删除总开关（决策 4） |
 | `confirmDestructive` | `true` | 仅测试/诊断可关；关闭时仍写审计 `confirmUsed:false` |
 | `allowPublicRoutes` | `false` | 决策 7 |
-| `admin` | `{ "enabled": true }` | O14 回环适配器；`false` → `40306 ADMIN_DISABLED` |
-| `commandAllowlist` | `[]` | O12-X 命令白名单；空表示全部拒绝（fail-closed） |
+| `admin` | `{ "enabled": true }` | 回环管理面适配器**总开关**（M6）：`false` → 回环依赖 op 全部 `40306 ADMIN_DISABLED`（`vault.info/create/rename/delete/refresh/export`、`folder.export`、`server.*`，即 O1 W/M/D/X/E、O2-E、O4-E、O14）；不改变 `vault.list`（`ctx` 直读）与其余本地文件 op |
+| `commandAllowlist` | `[]` | O12-X 命令白名单；空表示全部拒绝（fail-closed）。DEV-149 D9 未列此键 → 记入 FORK.md；README 写开启方式（D-C7 条件） |
 | `audit` | `{ "enabled": true, "reads": false, "maxBytes": 10485760, "maxFiles": 10, "failClosed": true }` | §3.5 |
 
 环境变量映射：`IGNIS_LOCAL_REST_API_<UPPER_SNAKE>`（如 `IGNIS_LOCAL_REST_API_READ_ONLY`、`IGNIS_LOCAL_REST_API_ALLOW_VAULT_DELETE`、`IGNIS_LOCAL_REST_API_COMMAND_ALLOWLIST='["a","b"]'`）；环境变量优先于 `config.json`，数组/对象键用 JSON 文本。
@@ -224,8 +249,8 @@ Owner: @valve · Date: 2026-12-27
 ```text
 config.json                        上游（0600）
 audit.jsonl · audit.1.jsonl …      追加 JSONL（§3.5）
-backups/plugins/<pluginId>/<backupId>.json        插件 data.json 原始字节快照
-backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原始字节快照
+backups/plugins/<pluginId>/<backupId>.json        插件 data.json 原始字节快照（含经通用写落盘的情况，§3.2）
+backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配置原始字节快照
 ```
 
 `backupId` 形如 `20261227T113000123Z-a1b2`（UTC 时间戳 + 4 位随机，字典序即时间序）。
@@ -313,7 +338,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 ## 5. Operation Catalog 总表
 
-图例：`R/Q/W/M/D/X/E` 为操作族；`M` = mutating（只读门）；`D` = destructive（确认门，含条件触发）；`Idem` = 幂等性；`—` 不适用。REST 路径相对 `BASE`。
+图例：`R/Q/W/M/D/X/E` 为操作族；`M` = mutating（只读门）；`D` = **确认门**（confirm gate，含条件触发；与 MCP `destructiveHint` 分开声明，§1.1/§1.10）；`Idem` = 幂等性；`—` 不适用。REST 路径相对 `BASE`。
 
 ### 5.1 O1 Vault
 
@@ -345,14 +370,14 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 | op | cells | REST | MCP | M | D | Idem | 分页/上限 |
 |---|---|---|---|---|---|---|---|
-| `note.read` | O3-R, O3-E, O5-R, O6-R, O7-R | `GET /vault/{path}`（Accept 变体） | `vault_read` | – | – | 是 | 无（整文件） |
-| `note.document_map` | O3-R, O5-R, O7-R | `GET /vault/{path}`（`Accept: application/vnd.olrapi.document-map+json`） | `vault_get_document_map` | – | – | 是 | 无 |
-| `note.write` | O3-W, O3-E, O5-E, O9-W | `PUT /vault/{path}` | `vault_write` | ✓ | – | 是（覆盖） | 请求体 ≤1 GiB（上游） |
-| `note.append` | O3-W | `POST /vault/{path}` | `vault_append` | ✓ | – | 否 | 请求体 ≤1 GiB |
-| `note.patch` | O3-W, O3-E, O5-E, O7-W, O7-D | `PATCH /vault/{path}` | `vault_patch` | ✓ | – | 否（`ifMatch` 可保护） | 无 |
+| `note.read` | O3-R, O3-E, O5-R, O6-R, O7-R | `GET /vault/{path}`（Accept 变体）；`/active` 别名（§6.3.1） | `vault_read` | – | – | 是 | 无（整文件） |
+| `note.document_map` | O3-R, O5-R, O7-R | `GET /vault/{path}`（`Accept: application/vnd.olrapi.document-map+json`）；`/active` 别名 | `vault_get_document_map` | – | – | 是 | 无 |
+| `note.write` | O3-W, O3-E, O5-E, O9-W | `PUT /vault/{path}`；`/active` 别名 | `vault_write` | ✓ | – | 是（覆盖） | 请求体 ≤1 GiB（上游） |
+| `note.append` | O3-W | `POST /vault/{path}`；`/active` 别名 | `vault_append` | ✓ | – | 否 | 请求体 ≤1 GiB |
+| `note.patch` | O3-W, O3-E, O5-E, O7-W, O7-D | `PATCH /vault/{path}`；`/active` 别名 | `vault_patch` | ✓ | – | 否（`ifMatch` 可保护） | 无 |
 | `file.move` | O3-M, O4-M, O8-M, O9-M, O7-M, O7-W | `MOVE /vault/{path}` | `vault_move` | ✓ | – | 否 | 无 |
 | `file.copy` | O3-M, O4-M, O8-M, O9-M | `COPY /vault/{path}` | `vault_copy` | ✓ | – | 否 | 无 |
-| `file.delete` | O3-D, O4-D, O8-D, O9-D, O7-D | `DELETE /vault/{path}` | `vault_delete` | ✓ | ✓（`permanent=true` 时 confirm=path） | 否 | 无 |
+| `file.delete` | O3-D, O4-D, O8-D, O9-D, O7-D | `DELETE /vault/{path}`；`/active` 别名 | `vault_delete` | ✓ | ✓（`permanent=true` 时 confirm=解析后的 path） | 否 | 无 |
 | `search.structured` | O3-Q, O5-Q, O6-Q, O7-Q | `POST /search` | `search_query` | – | – | 是 | 保留形状；limit 默认 200 最大 1000 |
 
 ### 5.4 O4 Attachment
@@ -462,7 +487,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 | op | cells | REST | MCP | M | D | Idem | 分页/上限 |
 |---|---|---|---|---|---|---|---|
 | `trash.list` | O15-R | `GET /trash` | `trash_list` | – | – | 是 | limit 默认 100 最大 500；`trashPath` 升序 |
-| `trash.find` | O15-Q | `GET /trash/find?path=` | `trash_find` | – | – | 是 | limit 默认 100 最大 500 |
+| `trash.find` | O15-Q | `GET /trash/find?path=&limit=&offset=` | `trash_find` | – | – | 是 | limit 默认 100 最大 500；offset 默认 0 |
 | `trash.restore` | O15-D | `POST /trash/restore` | `trash_restore` | ✓ | – | 否（目标存在 40920） | 无 |
 | `trash.purge` | O15-D | `POST /trash/purge` | `trash_purge` | ✓ | ✓（confirm=vault id 或 trashPath） | 是（幂等空操作） | 单条或整桶 |
 | `trash.export` | O15-E | `GET /trash/export` | `trash_export` | – | – | 是 | ≤5000 条（超限 41310） |
@@ -472,14 +497,14 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 | op | cells | REST | MCP | M | D | Idem | 分页/上限 |
 |---|---|---|---|---|---|---|---|
 | `ui.active_file` | O16-R | `GET /ui/active` | `active_file_get_path` | – | – | 是 | 无；桥依赖 |
-| `ui.render` | O16-R | `GET /vault/{path}`（`Accept: text/html`） | `ui_render` | – | – | 是 | 文件 ≤1 MiB；桥依赖 |
+| `ui.render` | O16-R | `GET /vault/{path}`（`Accept: text/html`）；`/active[/{target}]` 同 | `ui_render` | – | – | 是 | 文件 ≤1 MiB；桥依赖 |
 | `ui.open` | O16-X | `POST /open/{path}?newLeaf=` | `open_file` | ✓ | – | 是 | 无；桥依赖 |
 
 ### 5.17 横切（G4）
 
 | op | cells | REST | MCP | M | D | Idem | 分页/上限 |
 |---|---|---|---|---|---|---|---|
-| `audit.read` | G4 | `GET /audit` | `audit_list` | – | – | 是 | limit 默认 200 最大 1000；新→旧 |
+| `audit.read` | —（非矩阵格；`cells: []`，`ac: "AC-G4"`） | `GET /audit` | `audit_list` | – | – | 是 | limit 默认 200 最大 1000；新→旧 |
 
 ---
 
@@ -503,45 +528,46 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
     "stats": { "files": 12, "markdownFiles": 9, "attachments": 3, "folders": 4, "totalBytes": 20480 },
     "capabilities": { "adaptersAvailable": ["dataview"], "extensionCount": 1 } }
   ```
-- 统计排除 `.obsidian`、`.trash`、`.git`；不返回服务器文件系统路径（最小权限；`vault.create` 例外，AC-O1W 要求返回路径）。
-- 错误：`40096`（名称语法）、`40401`。
+- 统计排除 `.obsidian`、`.trash`、`.git`、`node_modules`；不返回服务器文件系统路径（最小权限；`vault.create` 与 `vault.rename` 例外——AC-O1W/AC-O1M 要求返回 id/路径）。`vault.info` 经回环 `GET /api/vault/info`（admin 门作用域见 §3.7）。
+- 错误：`40096`（名称语法）、`40401`、`40306`（`admin.enabled=false`）、`50302`、`50402`。
 
 **`vault.create`**（O1-W）
-- REST `POST /vaults`；MCP `vault_create { name: string }`。
+- REST `POST /vaults`，body `{ name: string }`；MCP `vault_create { name: string }`。
 - 参数：`name` 按 `isValidVaultName`。转发 Ignis `/api/vault/create` 语义（创建目录与 `.obsidian/`）。
 - 返回 `201` `{ ok: true, id, name, path }` + `Location: {BASE}/vaults/{id}`；已存在 → `409 40922`。
-- 错误：`40096`、`40301`、`40922`、`50302`、`50402`。
+- 错误：`40096`、`40301`、`40306`、`40922`、`50302`、`50402`。
 
 **`vault.rename`**（O1-M）
-- REST `POST /vaults/{vault}/rename`；MCP `vault_rename { vault?: string, name: string }`。
+- REST `POST /vaults/{vault}/rename`，body `{ name: string }`；MCP `vault_rename { vault?: string, name: string }`。
 - 返回 `200 { ok: true, id: <newName>, path, renamed: boolean }`；同名 no-op `renamed:false`。
-- 错误：`40096`、`40401`、`40922`（新名冲突）、`40301`、`50302`。
+- 错误：`40096`、`40401`、`40922`（新名冲突）、`40301`、`40306`、`50302`、`50402`。
 
 **`vault.delete`**（O1-D）
 - REST `DELETE /vaults/{vault}?confirm=<vault>`；MCP `vault_remove { vault?: string, confirm: string }`。
 - 门：`allowVaultDelete=false` → `40303`；`confirm` 缺失 → `40092`；不等 → `40093`。不可恢复，审计 `confirmUsed:true`。
-- 返回 `200 { ok: true }`。错误：`40301`、`40303`、`40092`、`40093`、`40401`、`50302`。
+- 返回 `200 { ok: true }`。错误：`40301`、`40303`、`40092`、`40093`、`40401`、`40306`、`50302`、`50402`。
 
 **`vault.refresh`**（O1-X）
 - REST `POST /vaults/{vault}/refresh`；MCP `vault_refresh { vault?: string }`。
 - 返回 `200 { ok: true, reconciled: boolean, drifted: boolean }`。10 秒冷却内 → `429 42900`（`Retry-After` 秒 + `details.retryAfterMs`）。`mutating:false`。
-- 错误：`40401`、`42900`、`50302`。
+- 审计（D-C5 建议，可选）：refresh 默认按读 op 不写审计；`audit.reads=true` 时自然记录一条 `result`。
+- 错误：`40401`、`42900`、`40306`、`50302`、`50402`。
 
 **`vault.export`**（O1-E、O4-E）
 - REST `GET /vaults/{vault}/export` → `200 application/zip`，`Content-Disposition: attachment; filename="<vault>.zip"`（流式转发 `/api/fs/download-zip`）；vault 名先按 `isValidVaultName` 校验。
 - MCP `vault_export { vault?: string }` → `{ encoding: "base64", mimeType: "application/zip", size, content }`，zip ≤1 MiB；超限 → `41310`（`hint: "Use REST GET /vaults/{vault}/export"`）。
-- 错误：`40096`、`40401`、`41310`、`50302`。
+- 错误：`40096`、`40401`、`40306`、`41310`、`50302`、`50402`。
 
 ### 6.2 O2 Folder
 
 **`folder.list`**（O2-R）——上游 `GET /vault/{path}`（目录）
 - REST `GET /vault/{path}?limit=&offset=`（path 为空即 vault 根）；MCP `vault_list { vault?, path?: string (默认 ""), limit?: int(1..5000, 默认 1000), offset?: int(≥0, 默认 0) }`。
-- 返回 `{ files: string[] }`（目录条目带 `/` 后缀，字典序）。过滤 `.obsidian`、`.trash`、`.git`。分页元数据走头/`_meta.pagination`（§1.7）。
+- 返回 `{ files: string[] }`（目录条目带 `/` 后缀，字典序）。过滤 `.obsidian`、`.trash`、`.git`、`node_modules`（N6）。分页元数据走头/`_meta.pagination`（§1.7）。
 - 错误：`40021`、`40302`、`40400`（目录不存在）、`40091`。
 
 **`folder.tree`**（O2-R）
 - REST `GET /folders/tree?path=&depth=&limit=&offset=`；MCP `folder_tree { vault?, path?: string, depth?: int(0..20, 默认 5), limit?: int(1..5000, 默认 1000), offset?: int(≥0, 默认 0) }`。
-- 返回 `{ root: string, entries: [{ path, type: "file"|"folder", size, ctime, mtime }], total, limit, offset, has_more, truncated }`；深度优先、同层字典序；过滤三保护区。
+- 返回 `{ root: string, items: [{ path, type: "file"|"folder", size, ctime, mtime }], total, limit, offset, hasMore, truncated }`（统一 `items` 信封，§1.7/N4）；深度优先、同层字典序；过滤 `.obsidian`、`.trash`、`.git`、`node_modules`。
 - 错误：`40021`、`40302`、`40400`、`40091`。
 
 **`folder.stat`**（O2-R）
@@ -556,20 +582,20 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 - 错误：`40090`、`40021`、`40302`、`40091`（离线自动回退服务端，不返回桥错误）。
 
 **`folder.create`**（O2-W）
-- REST `POST /folders`；MCP `folder_create { vault?, path: string }`。
+- REST `POST /folders`，body `{ path: string }`；MCP `folder_create { vault?, path: string }`。
 - 校验路径：规范化去尾 `/`；空路径或指向已存在的文件 → `40091`；点开头段仅 `.obsidian` 白名单路径允许（其余由路径门返回 `40302`）。幂等：已存在目录 → `200 { ok: true, path, created: false }`；新建（含嵌套父目录）→ `201 { ok: true, path, created: true }` + `Location`。已存在同名文件 → `409 40920`。
 - 错误：`40021`、`40302`、`40301`、`40920`。
 
 **`folder.move`**（O2-M、O7-M、O7-W）
-- REST `POST /folders/move`；MCP `folder_move { vault?, path: string, destination: string, allow_overwrite?: boolean (默认 false), allow_broken_links?: boolean (默认 false) }`。
-- 语义：整树移动/重命名。在线优先桥 `fileManager.renameFile`（自动更新链接）；离线服务端重命名 + `links.js` 重写 vault 内指向该子树内笔记的链接（Wiki `[[...]]` 与 Markdown 链接；别名/块引用/编码按链接重写夹具）。`allow_broken_links=true` 时跳过重写，返回 `warnings:[{code:"broken_links_allowed", source, target}]`。
+- REST `POST /folders/move`，body `{ path: string, destination: string, overwrite?: boolean (默认 false), allowBrokenLinks?: boolean (默认 false) }`；MCP `folder_move { vault?, path: string, destination: string, overwrite?: boolean (默认 false), allowBrokenLinks?: boolean (默认 false) }`（新 op 统一用 `overwrite`，对齐 AC-O2M；§1.1）。
+- 语义：整树移动/重命名。在线优先桥 `fileManager.renameFile`（自动更新链接）；离线服务端重命名 + `links.js` 重写 vault 内指向该子树内笔记的链接（Wiki `[[...]]` 与 Markdown 链接；别名/块引用/编码按链接重写夹具）。`allowBrokenLinks=true` 时跳过重写，返回 `warnings:[{code:"broken_links_allowed", source, target}]`。
 - 返回 `200 { ok: true, oldPath, newPath, linksRewritten: number|null, warnings: [] }`（`linksRewritten=null` 表示在线由 Obsidian 处理）。
-- 错误：`40021`、`40301`、`40302`、`40400`（源不存在）、`40920`（目标存在且未 `allow_overwrite`）、`40091`。
+- 错误：`40021`、`40301`、`40302`、`40400`（源不存在）、`40920`（目标存在且未 `overwrite`）、`40091`。
 
 **`folder.copy`**（O2-M）
-- REST `POST /folders/copy`；MCP `folder_copy { vault?, path: string, destination: string, allow_overwrite?: boolean }`。
+- REST `POST /folders/copy`，body `{ path: string, destination: string, overwrite?: boolean (默认 false) }`；MCP `folder_copy { vault?, path: string, destination: string, overwrite?: boolean (默认 false) }`。
 - 递归复制；返回 `200 { ok: true, sourcePath, newPath, filesCopied }`。
-- 错误：`40021`、`40301`、`40302`、`40400`、`40920`。
+- 错误：`40021`、`40301`、`40302`、`40400`、`40920`、`40091`。
 
 **`folder.delete`**（O2-D）
 - REST `DELETE /folders?path=<rel>&recursive=<bool>&permanent=<bool>&confirm=<str>`；MCP `folder_delete { vault?, path: string, recursive?: boolean (默认 false), permanent?: boolean (默认 false), confirm?: string }`。
@@ -580,9 +606,27 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 **`folder.export`**（O2-E、O4-E）
 - REST `GET /folders/export?path=` → zip 流（文件名 `<基名>.zip`）；`path` 必填非空（根用 `vault.export`）。路径先经 §3.2（`../etc`、`/abs` → `40021`/`40302`）。
 - MCP `folder_export { vault?, path: string }` → base64 zip（≤1 MiB，超限 `41310` + `hint` REST）。
-- 错误：`40021`、`40302`、`40400`、`41310`、`50302`。
+- 错误：`40021`、`40302`、`40400`、`40306`、`41310`、`50302`、`50402`。
 
 ### 6.3 O3 Note（含文件级原语 `file.*`）
+
+#### 6.3.1 `/active` 与 `/active/{target}` 别名（M1）
+
+上游 `routes.js:108` 用 `router.all` 把 `/active` 与 `/active/{target}`（GET/HEAD/PUT/POST/PATCH/DELETE；仅拒 MOVE/COPY）路由到同一处理函数。本契约**不新增独立实现**，按方法映射到既有 op，走**完全相同**的只读/路径/确认/审计门（不存在绕过 catalog 的写路径）：
+
+| `/active` 方法与目标 | 映射 op | `path` 取值 | 关键门与错误 |
+|---|---|---|---|
+| `GET` / `HEAD`（可带 `/active/{target}`） | `note.read`（`Accept: document-map` → `note.document_map`；`Accept: text/html` → `ui.render`） | 桥 `active.getPath` 解析出的活动文件路径 | 桥离线 `50301`；无活动文件 `40400`；目标不存在 `40402` |
+| `PUT`（可带 `/active/{target}`） | `note.write`（targeted write 同上游 `note.patch` 语义） | 同上 | 只读 `40301`、路径门 `40302`、审计 `intent/result` |
+| `POST` | `note.append` | 同上 | 要求 `text/*`（`40010`） |
+| `PATCH` | `note.patch` | 同上 | `ifMatch` → `40930`；`.obsidian` 配置 patch → `40091` |
+| `DELETE ?permanent=&confirm=` | `file.delete` | 同上 | `permanent=true` 时 `confirm` 必须等于**解析后的活动文件路径**（`40092`/`40093`） |
+| `MOVE` / `COPY` | — | — | 上游拒绝：`40500`（`details.reason: "active_move_not_supported"`） |
+
+- 解析时机：活动文件路径解析在只读门（第 4 步）之后、路径门（第 6 步）之前；只读模式下写方法先被只读门 `40301` 拒绝（不触碰桥）。
+- 路径门检查**解析后的活动文件路径**（及 `/active/{target}` 的目标节段），不是字面量 `/active`；确认门的 `confirm` 同样以解析后的路径为准。
+- 审计与日志：`op` 记映射后的 op（`cells` 随该 op），`target` 记解析后的 vault 相对路径；未解析前的桥失败按 `ui.render`/桥依赖规则记 `50301`。
+- MCP 无 `/active` 写工具（上游 18 工具不含）；`active_file_get_path` 只返回路径（§6.16）。
 
 **`note.read`**（O3-R、O3-E、O5-R、O6-R、O7-R）
 - REST `GET /vault/{path}`：
@@ -613,7 +657,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 - REST `PATCH /vault/{path}`（`Markdown-Patch-Version: 2` 默认；v1 头寻址保持可用但 `Deprecation: true; sunset-version="6.0"`）；MCP `vault_patch { vault?, path: string, targetType: "heading"|"block"|"frontmatter", target: string[]|string, operation: "replace"|"prepend"|"append"|"delete", scope?: "content"|"marker"|"markerAndContent"|"parent" (默认 "content"), within?: int, content?: string, value?: any, destination?: { targetType, target, scope? }, ifMatch?: string, createTargetIfMissing?: boolean, rejectIfContentPreexists?: boolean }`。
 - `value`：frontmatter 为任意 JSON 值；`block` + `scope: content` + 表格块时 `value: string[][]` 写表格行（上游 `patchTableRows`）；`destination` 用于 heading `scope: parent` 移动。
 - 返回 REST `200 text/markdown` 为 patch 后全文；告警在 `Markdown-Patch-Warnings` 头（URL 编码 JSON）。MCP `{ message: "OK", warnings?: [...] }`。
-- 错误：`40053`–`40059`、`40080`、`40081`、`40082`、`40005`、`40402`、`40900`（`details.reason: "content_preexists"|"frontmatter_key_collision"`）、`40930`（§3.4）、`40021`、`40301`、`40302`、`40400`、`40510`。
+- 错误：`40053`–`40059`、`40080`、`40081`、`40082`、`40005`、`40402`、`40900`（`details.reason: "content_preexists"|"frontmatter_key_collision"`）、`40930`（§3.4）、`40021`、`40301`、`40302`、`40400`、`40510`。对 `.obsidian/**` 白名单 JSON 配置发 `PATCH` → `40091`（`details.reason: "patch_not_supported_for_obsidian_config"`；§3.2）。
 
 **`file.move`**（O3-M、O4-M、O8-M、O9-M、O7-M、O7-W）
 - REST `MOVE /vault/{path}`，头 `Destination: <rel 或目录/>`（必填，`40020`）、`Allow-Overwrite: true|false`（`Destination` 解析失败 `40022`）、`Allow-Broken-Links: true|false`（新增）；MCP `vault_move { vault?, path: string, destination: string, allowOverwrite?: boolean, allowBrokenLinks?: boolean }`。
@@ -627,7 +671,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 **`file.delete`**（O3-D、O4-D、O8-D、O9-D、O7-D）
 - REST `DELETE /vault/{path}?permanent=&confirm=`；MCP `vault_delete { vault?, path: string, permanent?: boolean (默认 false), confirm?: string }`。
-- 默认移入 `.trash`（冲突后缀 ` 1`、` 2`…，上游 `vault.js:41-47`）；`permanent=true` 必须 `confirm` = 规范化 `path`（`40092`/`40093`），否则硬删。
+- 默认移入 `.trash`（冲突后缀 ` 1`、` 2`…，上游 `vault.js:41-47`）；`permanent=true` 必须 `confirm` = 规范化 `path`（`40092`/`40093`），否则硬删。`/active` 别名的 `path` 取解析后的活动文件路径（§6.3.1）。
 - 返回 REST `204`（上游）；MCP `{ message: "OK" }`。删除后原路径 `40400`；悬空入链在 `unresolvedLinks` 可见（O7-D）。
 - 错误：`40021`、`40301`、`40302`、`40400`、`40092`、`40093`、`40500`（对目标节段删除，用 patch delete）。
 
@@ -646,14 +690,14 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 **`attachment.search`**（O4-Q）
 - REST `POST /search/files`，body `{ query: string, pathPrefix?: string, extensions?: string[], includeDirectories?: boolean (默认 false), limit?: int(1..500, 默认 100), offset?: int(≥0, 默认 0) }`；MCP `attachment_search { vault?, query, pathPrefix?, extensions?, includeDirectories?, limit?, offset? }`。
-- `query`：按文件名/完整相对路径大小写不敏感子串匹配（空串列出全部）；`extensions` 形如 `["png","pdf"]`（不带点，大小写不敏感）。过滤三保护区。
-- 返回 `{ items: [{ path, name, ext, type: "file"|"folder", size, mtime }], total, limit, offset, has_more }`，按 `path` 升序。
+- `query`：按文件名/完整相对路径大小写不敏感子串匹配（空串列出全部）；`extensions` 形如 `["png","pdf"]`（不带点，大小写不敏感）。过滤 `.obsidian`、`.trash`、`.git`、`node_modules`。
+- 返回 `{ items: [{ path, name, ext, type: "file"|"folder", size, mtime }], total, limit, offset, hasMore }`，按 `path` 升序。
 - 错误：`40021`、`40302`、`40091`。
 
 **`attachment.write`**（O4-W）
 - REST `PUT /vault/{path}`（任意 `Content-Type`，含 `application/octet-stream`，父目录自动创建；`POST /vault/{path}` 追加仅支持 `text/*`（上游 `40010`），二进制追加不在 v1）；MCP `vault_write_binary { vault?, path: string, content: base64 string }` → `{ message: "OK", size }`（≤1 MiB；超限 `41310` + `hint: "Use REST PUT /vault/{path}"`）。
 - REST `204` + `Content-Location`。写前校验路径门；`.obsidian` 白名单二进制不适用（白名单仅 JSON 文本）。
-- 错误：`40021`、`40301`、`40302`、`40094`（非法 base64 → `40091`）、`41310`、`40510`。
+- 错误：`40021`、`40301`、`40302`、`40091`（非法 base64）、`40510`、`41310`（N1：非法 base64 只归 `40091`，不再列 `40094`）。
 
 ### 6.5 O5 Property
 
@@ -675,8 +719,8 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 - 错误：同 `property.set` + `40900`。
 
 **`property.delete`**（O5-D）
-- REST `DELETE /properties?path=&key=`；MCP `property_delete { vault?, path, key, ifMatch? }`。
-- 语义：删除一个 frontmatter 键；键不存在 → `404 40400`（`details: {path, key}`）。
+- REST `DELETE /properties?path=&key=`，可选头 `If-Match: <version>`（或 `?ifMatch=`；CORS 允许头已含 `If-Match`，§1.6）；MCP `property_delete { vault?, path, key, ifMatch? }`（N2）。
+- 语义：删除一个 frontmatter 键；键不存在 → `404 40400`（`details: {path, key}`）；`ifMatch` 不匹配 → `40930` 且文件不变。
 - 返回 `{ ok: true, path, key, deleted: true, version }`。
 - 错误：`40021`、`40301`、`40302`、`40400`、`40930`、`40005`。
 
@@ -735,12 +779,12 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 | `statistics` | — | `{ mode, notes, links, unresolvedLinks, orphanNotes, topBacklinked: [{path,count}] (前 10) }` |
 | `tag-traverse` | `tag: string`, `depth?: int(1..3, 默认 1)` | `{ mode, tag, notes: string[], edges: [{from,to}] }`（带该标签的笔记及其间链接） |
 
-- 图基于 vault 内 `.md`（过滤三保护区）；节点总数上限 5000（超限 `truncated:true`）。
+- 图基于 vault 内 `.md`（过滤 `.obsidian`、`.trash`、`.git`、`node_modules`）；节点总数上限 5000（超限 `truncated:true`）。
 - 错误：`40021`、`40302`、`40400`（起点/端点不存在）、`40091`（未知 mode/参数非法）。
 
 **`link.broken`**（O7-E）
 - REST `GET /graph/broken-links?pathPrefix=&limit=&offset=`；MCP `link_broken { vault?, pathPrefix?, limit?: int(1..5000, 默认 500), offset?: int(≥0) }`。
-- 返回 `{ items: [{ source, target }], total, limit, offset, has_more }`（vault 内所有未解析链接；按 `source`、`target` 升序；`pathPrefix` 过滤 source）。
+- 返回 `{ items: [{ source, target }], total, limit, offset, hasMore }`（vault 内所有未解析链接；按 `source`、`target` 升序；`pathPrefix` 过滤 source）。
 - 错误：`40021`、`40302`、`40091`。
 
 （O7-W 的“经 patch 插入/更新/删除链接”见 `note.patch`；O7-W/O7-M 的批量重写见 `file.move`/`folder.move`；O7-D 的悬空链接由 `note.patch` 与 `file.delete` 自动反映到 `unresolvedLinks`。）
@@ -767,7 +811,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 **`base.list`**（O9-R）
 - REST `GET /bases?limit=&offset=`；MCP `base_list { vault?, limit?: int(1..500, 默认 100), offset?: int(≥0) }`。
-- 返回 `{ items: [{ path, name, views: [{ name, type? }], valid: boolean, parseError?: string }], total, limit, offset, has_more }`（扫描 vault 内 `.base`，`path` 升序；坏 YAML 的文件也列出并置 `valid:false`，不使整表失败）。
+- 返回 `{ items: [{ path, name, views: [{ name, type? }], valid: boolean, parseError?: string }], total, limit, offset, hasMore }`（扫描 vault 内 `.base`，`path` 升序；坏 YAML 的文件也列出并置 `valid:false`，不使整表失败）。
 - 错误：`40091`。
 
 **`base.read`**（O9-R）
@@ -778,7 +822,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 **`base.query`**（O9-Q）——桥依赖
 - REST `POST /base/query?path=`，body `{ view?: string, limit?: int(1..1000, 默认 100), offset?: int(≥0, 默认 0) }`；MCP `base_query { vault?, path, view?, limit?, offset? }`。
 - `view` 缺省取文件中第一个 view；不存在 → `40400`（`details.view`）。经 companion Bases 运行时查询（与 Obsidian 打开同一视图一致）。
-- 返回 `{ path, view, columns: [{ key, label? }], rows: [{ <key>: value }], total: int|null, limit, offset, has_more }`（`total` 运行时不可得时为 `null`）。
+- 返回 `{ path, view, columns: [{ key, label? }], rows: [{ <key>: value }], total: int|null, limit, offset, hasMore }`（`total` 运行时不可得时为 `null`）。
 - 错误：`40021`、`40302`、`40400`、`50301`、`50401`、`50303`（Bases 运行时不可用）、`40091`。
 
 **`base.create`**（O9-W）
@@ -821,7 +865,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 **`plugin.list`**（O11-R、O13-R）——桥依赖
 - REST `GET /plugins?limit=&offset=`；MCP `plugin_list { vault?, limit?: int(1..500, 默认 200), offset?: int(≥0) }`。
-- 返回 `{ items: [{ id, name, version, author?, enabled, hasApi, isCore, isDesktopOnly? }], total, limit, offset, has_more }`（核心插件 + 已安装社区插件，`id` 升序；`hasApi = !!(app.plugins.plugins[id])`，Dataview 启用时 `true`）。
+- 返回 `{ items: [{ id, name, version, author?, enabled, hasApi, isCore, isDesktopOnly? }], total, limit, offset, hasMore }`（核心插件 + 已安装社区插件，`id` 升序；`hasApi = !!(app.plugins.plugins[id])`，Dataview 启用时 `true`）。
 - 错误：`50301`、`50401`、`40091`。
 
 **`plugin.enable`**（O11-W）
@@ -862,7 +906,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 **`plugin.backup.list`**（O11-E）
 - REST `GET /plugins/backups?target=&limit=&offset=`；MCP `plugin_backup_list { vault?, target, limit?: int(1..200, 默认 50), offset?: int(≥0) }`。
 - `target`：插件 id（对应 `backups/plugins/<id>/`）或四个配置文件名之一（对应 `backups/config/<file>/`）；配置文件名不在白名单 → `40302`；插件不存在/无备份目录 → `40403`（`details.reason: "unknown_target"`）。
-- 返回 `{ target, items: [{ backupId, created_at, bytes }], total, limit, offset, has_more }`（`created_at` 降序）。
+- 返回 `{ target, items: [{ backupId, createdAt, bytes }], total, limit, offset, hasMore }`（`createdAt` 降序）。
 - 错误：`40302`、`40403`、`40091`。
 
 **`plugin.backup.restore`**（O11-E）
@@ -882,7 +926,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 - REST `POST /commands/{commandId}/`；MCP `command_execute { vault?, commandId }`。
 - 门：`readOnly` → `40301`；`config.commandAllowlist` 不含 `commandId` → `403 40304`（`details: {commandId}`）；白名单默认为空（fail-closed）。桥离线 → `50301`；commandId 不存在 → `40400`（`details.commandId`）。
 - 交互检测：companion 执行时捕获需要用户交互的命令（打开模态框/输入提示；移植 A 的 `awaitingUserInteraction` 语义），仍返回结果并标记。
-- 返回 REST `200 { ok: true, commandId, awaitingUserInteraction: boolean }`（**偏离上游 204**，为承载该标志；记入 FORK.md，评审项 D-C4）；MCP `{ message: "OK", commandId, awaitingUserInteraction }`。
+- 返回（**M3 / D-C4 评审结论**：保留上游 `204`，附加信息走响应头，与 §1.5 一致）：REST `POST /commands/{commandId}/` → `204 No Content` + 响应头 `X-Awaiting-User-Interaction: true|false`（同时 `Access-Control-Expose-Headers` 暴露，§1.6）；MCP `command_execute` → `{ message: "OK", commandId, awaitingUserInteraction: boolean }`。AC-O12X 经 MCP 字段与 REST 头验收。
 - 超时 15s → `504 50401`。
 - 错误：`40301`、`40304`、`40400`、`50301`、`50401`。
 
@@ -898,28 +942,28 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 - 返回：
   ```json
   {
-    "api_version": "1",
+    "apiVersion": "1",
     "plugin": { "id": "local-rest-api", "version": "<bundle version>" },
     "vault": "<resolved vault id>",
     "policy": { "readOnly": false, "allowVaultDelete": false, "confirmDestructive": true, "adminEnabled": true, "allowPublicRoutes": false },
     "coreOps": [
-      { "op": "folder.create", "cells": ["O2-W"], "mutating": true, "destructive": false,
+      { "op": "folder.create", "cells": ["O2-W"], "mutating": true, "confirmGate": false, "mcpDestructiveHint": true,
         "rest": { "method": "POST", "path": "/folders" }, "mcp": "folder_create" }
     ],
     "adapters": [
-      { "id": "dataview", "name": "Dataview", "source_plugin": "dataview", "available": true,
-        "unavailable_reason": null,
+      { "id": "dataview", "name": "Dataview", "sourcePlugin": "dataview", "available": true,
+        "unavailableReason": null,
         "operations": [
-          { "op": "dataview.detect", "cells": ["O10-R","O13-X"], "mutating": false, "destructive": false,
+          { "op": "dataview.detect", "cells": ["O10-R","O13-X"], "mutating": false, "confirmGate": false, "mcpDestructiveHint": false,
             "rest": { "method": "GET", "path": "/dataview" }, "mcp": "dataview_detect" },
-          { "op": "dataview.query", "cells": ["O10-Q","O10-E","O13-X"], "mutating": false, "destructive": false,
+          { "op": "dataview.query", "cells": ["O10-Q","O10-E","O13-X"], "mutating": false, "confirmGate": false, "mcpDestructiveHint": false,
             "rest": { "method": "POST", "path": "/dataview/query" }, "mcp": "dataview_query" }
         ] }
     ],
     "extensions": [ /* 同 extension.list，按 vault 过滤 */ ]
   }
   ```
-- `coreOps` 不含动态 `extension.route`/`extension.tool`；`adapters[].available=false` 时 `unavailable_reason ∈ {"bridge_offline","plugin_not_installed","plugin_not_enabled"}`。完整 op 表与 §5 一致（同一份 catalog 生成，由契约测试断言一致，架构 D2）。
+- `coreOps` 不含动态 `extension.route`/`extension.tool`；`adapters[].available=false` 时 `unavailableReason ∈ {"bridge_offline","plugin_not_installed","plugin_not_enabled"}`。`audit.read` 的 `cells` 为 `[]`（非矩阵格）。完整 op 表与 §5 一致（同一份 catalog 生成，由契约测试断言一致，架构 D2；字段命名统一 camelCase，M5）。
 - 错误：`40401`、`40097`。
 
 **`extension.route`**（O13-X，动态）
@@ -941,52 +985,52 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 **`server.plugins.list`**（O14-R）
 - REST `GET /server/plugins?limit=&offset=`；MCP `server_plugins_list { vault?, limit?: int(1..500, 默认 100), offset?: int(≥0) }`。
-- 返回 `{ items: [{ id, name, description, hasBundledPlugin, bundledPluginId, enabledVaults, loaded }], total, limit, offset, has_more }`（来自 Ignis `GET /api/plugins`，`id` 升序）。
-- 错误：`40306`、`50302`。
+- 返回 `{ items: [{ id, name, description, hasBundledPlugin, bundledPluginId, enabledVaults, loaded }], total, limit, offset, hasMore }`（来自 Ignis `GET /api/plugins`，`id` 升序）。
+- 错误：`40306`、`50302`、`50402`。
 
 **`server.settings.update`**（O14-W、O14-E）
 - REST `PATCH /server/settings`；MCP `server_settings_update { vault?, settings: object }`。
-- 参数：`settings` 为白名单键的子集；未知键 → `40091`（`details.unknown_keys`）。**先在插件内全量校验**（规则同 R2 `routes/settings.js:51-177`）：`proxyMode ∈ {any,allowlist,disabled}`；`tabTitle ∈ {note-vault,vault,note}`；数值键为非负整数，`maxBodyBytes ∈ 1..524288000`，`writeCoalesceMs ∈ 0..60000`；列表键为去空白后的非空字符串数组；`trustedVaults` 只能含已知 vault；`ignoreRules`：≤64 组、每组 `patterns` 1..200 条、单 pattern ≤256 字符、`**` ≤3 次、可编译为 gitignore 规则。任一不合法 → `40091`（`details: {field, reason}`），**不发回环请求、不部分生效**。
+- 参数：`settings` 为白名单键的子集；未知键 → `40091`（`details.unknownKeys`）。**先在插件内全量校验**（规则同 R2 `routes/settings.js:51-177`）：`proxyMode ∈ {any,allowlist,disabled}`；`tabTitle ∈ {note-vault,vault,note}`；数值键为非负整数，`maxBodyBytes ∈ 1..524288000`，`writeCoalesceMs ∈ 0..60000`；列表键为去空白后的非空字符串数组；`trustedVaults` 只能含已知 vault；`ignoreRules`：≤64 组、每组 `patterns` 1..200 条、单 pattern ≤256 字符、`**` ≤3 次、可编译为 gitignore 规则。任一不合法 → `40091`（`details: {field, reason}`），**不发回环请求、不部分生效**。
 - 透传 Ignis `POST /api/settings`（仅已校验字段）；返回 `{ ok: true, settings: <生效后的白名单键> }`。
 - 错误：`40301`、`40306`、`40091`、`50302`、`50402`。
 
 **`server.plugins.enable`**（O14-W）
 - REST `POST /server/plugins/{id}/enable?vault=<vault>`（`vault` 省略 → 解析值）；MCP `server_plugin_enable { vault?: string, id: string }`。
 - 预检插件存在（其余 `server.plugins.list` 结果 → 否则 `40403`）；转发 Ignis `POST /api/plugins/{id}/enable {vault}`；返回 `{ ok: true, id, vault, enabled: true }`。
-- 错误：`40301`、`40306`、`40403`、`40401`、`50302`。
+- 错误：`40301`、`40306`、`40403`、`40401`、`50302`、`50402`。
 
 **`server.plugins.disable`**（O14-W）
 - REST `POST /server/plugins/{id}/disable?vault=<vault>`；MCP `server_plugin_disable { vault?: string, id: string }` → `{ ok: true, id, vault, enabled: false }`。
-- 错误：同 enable。
+- 错误：同 enable（含 `50402`）。
 
 ### 6.15 O15 Trash
 
-`.trash/**` 是本模块保留区；`trash.list`/`find`/`export` 只读，`restore`/`purge` 写。条目扫描包含文件与目录节点（被删目录及其子项各为一条；恢复目录用其目录条目）。`original_path` 推导：`trash_path` 去掉 `.trash/`，若基名匹配 `<stem> <n><ext>`（n≥1，上游冲突后缀）则尝试还原为 `<stem><ext>`（best-effort，标注为已知启发式，评审项 D-C11）。
+`.trash/**` 是本模块保留区；`trash.list`/`find`/`export` 只读，`restore`/`purge` 写。条目扫描包含文件与目录节点（被删目录及其子项各为一条；恢复目录用其目录条目）。`originalPath` 推导：`trashPath` 去掉 `.trash/`，若基名匹配 `<stem> <n><ext>`（n≥1，上游冲突后缀）则尝试还原为 `<stem><ext>`——**best-effort 启发式（无 manifest），已知限制**（D-C11：AC-O15R 覆盖普通名与 ` 1` 冲突后缀两类用例；歧义时调用方用 `trash.restore` 的显式 `destination` 兜底，`trash.list` 始终返回精确 `trashPath`）。
 
 **`trash.list`**（O15-R）
 - REST `GET /trash?limit=&offset=`；MCP `trash_list { vault?, limit?: int(1..500, 默认 100), offset?: int(≥0) }`。
-- 返回 `{ items: [{ trash_path, original_path, type: "file"|"folder", size, mtime }], total, limit, offset, has_more }`（`trash_path` 升序；`size` 目录为递归总字节）。
+- 返回 `{ items: [{ trashPath, originalPath, type: "file"|"folder", size, mtime }], total, limit, offset, hasMore }`（`trashPath` 升序；`size` 目录为递归总字节）。
 - 错误：`40091`。
 
 **`trash.find`**（O15-Q）
-- REST `GET /trash/find?path=<originalPath>&limit=`；MCP `trash_find { vault?, path, limit?: int(1..500, 默认 100) }`。
-- 返回 `{ items: [...] }`（`original_path == normalize(path)` 的条目，`trash_path` 升序）。
+- REST `GET /trash/find?path=<originalPath>&limit=&offset=`；MCP `trash_find { vault?, path, limit?: int(1..500, 默认 100), offset?: int(≥0, 默认 0) }`。
+- 返回 `{ items: [...], total, limit, offset, hasMore }`（与 `trash.list` 同形信封/N4；`originalPath == normalize(path)` 的条目，`trashPath` 升序）。
 - 错误：`40021`、`40302`、`40091`。
 
 **`trash.restore`**（O15-D）
-- REST `POST /trash/restore`，body `{ trash_path: string, destination?: string, overwrite?: boolean (默认 false) }`；MCP `trash_restore { vault?, trash_path, destination?, overwrite? }`。
-- `trash_path` 必须位于 `.trash/` 内且规范化后仍在 `.trash/`（越界 `40021`/`40302`）；条目不存在 → `40400`。`destination` 缺省为 `original_path`，经 §3.2 路径门校验（不得落入 `.git`、`.obsidian` 非白名单、`.trash`、或被 deny）。目标已存在：未 `overwrite` → `409 40920`；`overwrite=true` 时先把现有目标移入 `.trash`（冲突后缀，仍可恢复，避免不可逆覆盖），返回 `displaced_to`。父目录自动创建。
-- 返回 `{ ok: true, restored_to, trash_path, displaced_to?: string }`。
+- REST `POST /trash/restore`，body `{ trashPath: string, destination?: string, overwrite?: boolean (默认 false) }`；MCP `trash_restore { vault?, trashPath, destination?, overwrite? }`。
+- `trashPath` 必须位于 `.trash/` 内且规范化后仍在 `.trash/`（越界 `40021`/`40302`）；条目不存在 → `40400`。`destination` 缺省为 `originalPath`（或显式指定，兜底启发式歧义），经 §3.2 路径门校验（不得落入 `.git`、`.obsidian` 非白名单、`.trash`、或被 deny）。目标已存在：未 `overwrite` → `409 40920`；`overwrite=true` 时先把现有目标移入 `.trash`（冲突后缀，仍可恢复，避免不可逆覆盖），返回 `displacedTo`。父目录自动创建。
+- 返回 `{ ok: true, restoredTo, trashPath, displacedTo?: string }`。
 - 错误：`40021`、`40301`、`40302`、`40400`、`40920`、`40091`。
 
 **`trash.purge`**（O15-D）
-- REST `POST /trash/purge`，body `{ trash_path?: string, all?: boolean, confirm: string }`；MCP `trash_purge { vault?, trash_path?, all?, confirm }`。
-- 参数：`all=true` 或 `trash_path` 二选一（否则 `40091`）。确认：`all=true` → `confirm` 必须等于解析出的 vault id；单条 → `confirm` 必须等于规范化 `trash_path`；缺失 `40092`，不等 `40093`。items 不存在 → `40400`（单条）。不可恢复；审计 `confirmUsed:true`。
+- REST `POST /trash/purge`，body `{ trashPath?: string, all?: boolean, confirm: string }`；MCP `trash_purge { vault?, trashPath?, all?, confirm }`。
+- 参数：`all=true` 或 `trashPath` 二选一（否则 `40091`）。确认：`all=true` → `confirm` 必须等于解析出的 vault id；单条 → `confirm` 必须等于规范化 `trashPath`；缺失 `40092`，不等 `40093`。条目不存在 → `40400`（单条）。不可恢复；审计 `confirmUsed:true`。
 - 返回 `{ ok: true, purged: string[], count }`（单条不存在时 `40400`；重复清空 `all` 且已空 → `{ok:true, purged:[], count:0}` 幂等）。
 - 错误：`40301`、`40092`、`40093`、`40091`、`40400`。
 
 **`trash.export`**（O15-E）
-- REST `GET /trash/export?format=json`（v1 仅 `json`；其他 → `40091`）→ `200 application/json`，`Content-Disposition: attachment; filename="trash-<vault>.json"`，体 `{ format: "json", vault, exported_at, total, items: [...] }`（item 同 `trash.list`）。
+- REST `GET /trash/export?format=json`（v1 仅 `json`；其他 → `40091`）→ `200 application/json`，`Content-Disposition: attachment; filename="trash-<vault>.json"`，体 `{ format: "json", vault, exportedAt, total, items: [...] }`（item 同 `trash.list`）。
 - MCP `trash_export { vault? }` → 同体；超 5000 条 → `41310`（`details.limitItems: 5000`，`hint` 用 `trash_list` 分页）。
 - 错误：`40091`、`41310`。
 
@@ -997,7 +1041,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 - 错误：`50301`、`50401`。
 
 **`ui.render`**（O16-R）——桥依赖
-- REST `GET /vault/{path}` 或 `GET /active/`，`Accept: text/html`；MCP `ui_render { vault?, path }`。
+- REST `GET /vault/{path}`、`GET /active/` 或 `GET /active/{target}`（`/active` 别名，§6.3.1），`Accept: text/html`；MCP `ui_render { vault?, path }`。
 - 语义：在线经 companion `render.markdown`（Obsidian `MarkdownRenderer`）渲染；**离线按 AC-O16R 返回 `50301`（明确错误），不走上游 fallback HTML**。`path` 必须 `.md`（非 markdown → `40091`）。返回 REST `200 text/html`；MCP `{ path, html, renderer: "obsidian" }`。
 - 注：上游 `routes.js:75` 调用 `service.renderHtml`，而 `service.js` 只定义 `renderMarkdown`（verified：`renderHtml` 未定义，上游该路径会 500）；DEV-152 补齐 `renderHtml` 并按本契约实现。
 - 错误：`40021`、`40302`、`40400`、`50301`、`50401`、`40091`。
@@ -1009,9 +1053,9 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 ### 6.17 横切：审计读取（G4）
 
-**`audit.read`**（G4）
-- REST `GET /audit?op=&vault=&phase=intent|result&outcome=attempt|ok|error&request_id=&from=<RFC3339>&to=<RFC3339>&format=json|jsonl&limit=&offset=`；MCP `audit_list { op?, vault?, phase?, outcome?, request_id?, from?, to?, limit?: int(1..1000, 默认 200), offset?: int(≥0) }`。
-- 返回 `format=json`（默认）→ `{ items: [审计行...], total, limit, offset, has_more }`（按时间倒序，新→旧）；`format=jsonl` → `application/x-ndjson`，每行一条（REST 专用）。
+**`audit.read`**（非矩阵格；`cells: []`，`ac: "AC-G4"`）
+- REST `GET /audit?op=&vault=&phase=intent|result&outcome=attempt|ok|error&requestId=&from=<RFC3339>&to=<RFC3339>&format=json|jsonl&limit=&offset=`；MCP `audit_list { op?, vault?, phase?, outcome?, requestId?, from?, to?, limit?: int(1..1000, 默认 200), offset?: int(≥0) }`。
+- 返回 `format=json`（默认）→ `{ items: [审计行...], total, limit, offset, hasMore }`（按时间倒序，新→旧）；`format=jsonl` → `application/x-ndjson`，每行一条（REST 专用）。
 - 上限 `limit` 默认 200 最大 1000；读取跨当前与轮转文件。`audit.read` 自身不写读审计；`audit.enabled=false` 时返回 `{items:[], total:0}`。
 - 错误：`40091`（时间/枚举非法）。
 
@@ -1021,34 +1065,34 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 | # | 差异 | 依据 |
 |---|---|---|
-| 1 | 新写路径与门管道：只读、路径策略、确认门、审计、fail-closed | 架构 D3/D9 |
-| 2 | `ifMatch` 在 REST/MCP 返回 409/40930（lib 层保持 412，上游测试不变） | AC-O3W 与 `tests/markdown.test.js:15` 的接缝（D-C2） |
+| 1 | 新写路径与门管道：只读、路径策略、确认门、审计、fail-closed；`/active/*` 写方法映射到同一批 op 与门（M1） | 架构 D3/D9 |
+| 2 | `ifMatch` 在传输层单点映射 409/40930（lib 层保持 412，上游测试不变）；REST PATCH 与 MCP `vault_patch` 传输层测试 + FORK.md 记录 | AC-O3W、`tests/markdown.test.js:15`（D-C2 条件） |
 | 3 | `DELETE ?permanent=true` 与 `trash.purge` 需 `confirm`；vault 删除默认禁用 | DEV-149 决策 4、架构 D3-5 |
 | 4 | 公共扩展路由默认 40305 | DEV-149 决策 7 |
 | 5 | 只读模式下扩展 route/tool fail-closed（tool 需 `readOnlyHint:true`） | G4（D-C6） |
-| 6 | `POST /commands/{id}/` 返回 200 JSON（含 `awaitingUserInteraction`）而非 204 | AC-O12X（D-C4） |
-| 7 | `Accept: text/html` 离线返回 50301（不再用 fallback HTML），并补齐上游缺失的 `renderHtml` | AC-O16R；上游 `routes.js:75` vs `service.js:22` |
-| 8 | 新端点：`/vaults/{vault}`、`/folders*`、`/properties*`、`/graph*`、`/canvas*`、`/bases`、`/base*`、`/dataview*`、`/plugins*`、`/trash*`、`/server*`、`/extensions`、`/capabilities`、`/ui/active`、`/audit` | 本契约 §5 |
-| 9 | MCP 新工具、错误改为结构化 JSON 文本、`_meta.pagination`；工具注解由声明派生 | 本契约 §1.4/§1.7 |
-| 10 | `folder.list` 过滤 `.obsidian`/`.trash`/`.git`；`note.write` 对 `.md` frontmatter 做 YAML 校验；`.obsidian` 通用写走 config 写守护 | AC-O3E、§3.2 |
-| 11 | `plugin.enable/disable` 在线经 companion、离线写盘；`plugin.list` 需桥 | §3.6、AC-O11W |
+| 6 | `Accept: text/html` 离线返回 50301（不再用 fallback HTML），并补齐上游缺失的 `renderHtml` | AC-O16R；上游 `routes.js:75` vs `service.js:22` |
+| 7 | 新端点：`/vaults/{vault}`、`/folders*`、`/properties*`、`/graph*`、`/canvas*`、`/bases`、`/base*`、`/dataview*`、`/plugins*`、`/trash*`、`/server*`、`/extensions`、`/capabilities`、`/ui/active`、`/audit` | 本契约 §5 |
+| 8 | MCP 新工具、错误改为结构化 JSON 文本、`_meta.pagination`；**上游 18 个工具注解原样保留**（§1.10），新工具注解由 `mutating` / `confirmGate` / `mcpDestructiveHint` 声明派生（M4） | 本契约 §1.1/§1.4/§1.7 |
+| 9 | `folder.list` 等过滤 `.obsidian`/`.trash`/`.git`/`node_modules`；`note.write` 对 `.md` frontmatter 做 YAML 校验；`.obsidian` 通用写走 config 写守护（JSON 失败不落盘、旧字节备份、原子写、`X-Needs-Reload`）；`note.patch` 对 `.obsidian` 配置直接 `40091`；data.json 通用写备份落 `backups/plugins/<id>/`（D-C12 条件） | AC-O3E、§3.2 |
+| 10 | `plugin.enable/disable` 在线经 companion、离线写盘；`plugin.list` 需桥 | §3.6、AC-O11W |
+| 11 | 新增配置键 `commandAllowlist`（默认 `[]`，fail-closed；DEV-149 D9 未列） | D-C7；README（DEV-156）写开启方式 |
 
 ---
 
 ## 8. 覆盖矩阵（cell → op → REST/MCP → AC）
 
-以下 73 个 v1 格逐格对应 PRD §8.2（不含负向 `AC-O14X`）。注：PRD §15 写作「72 个 v1 矩阵格」，而 §8.2 逐格清点为 73 格（72 个 v1 AC 覆盖 73 格，因 `O6-D` 与 `O6-W` 共用 `AC-O6W`）；本表按 §8.2 实际列出的格逐格枚举，建议 @wire 在 PRD 勘误（D-C9）。**缺任何一格 = 契约未通过**。
+以下 73 个 v1 矩阵格 + 1 个负向格 `O14-X`（仅负向验收，无正向入口）逐格对应 PRD §8.2；不含 7 个 v2 行（`O5-M`、`O6-M`、`O8-Q`、`O9-X`、`O11-X`、`O11-M/D`、`O16-M`）。**D-C9 已确认（@void）**：§8.2 实点 **73 个 v1 格 / 72 个 v1 AC**（`AC-O6W` 覆盖 `O6-W` + `O6-D`）+ 1 负向 `AC-O14X`；PRD §15 / DEV-148 描述由 @wire 勘误，架构 §2.1 由 @index 在 RFC 落地。**缺任何一格 = 契约未通过**。契约测试断言（D-C1 条件）：§5 catalog 的 `cells` 覆盖全部 73 格，且所有 `cells` 值都属于这 73 格（无 v2、无负向、无横切）。
 
 ### O1 Vault
 
 | 格 | AC | 入口 op | REST | MCP | 关键错误码 |
 |---|---|---|---|---|---|
-| O1-R | AC-O1R | `vault.list`, `vault.info` | `GET /vaults`, `GET /vaults/{vault}` | `vaults_list`, `vault_info` | 40096, 40401 |
-| O1-W | AC-O1W | `vault.create` | `POST /vaults` | `vault_create` | 40096, 40922 |
-| O1-M | AC-O1M | `vault.rename` | `POST /vaults/{vault}/rename` | `vault_rename` | 40096, 40401, 40922 |
-| O1-D | AC-O1D | `vault.delete` | `DELETE /vaults/{vault}?confirm=` | `vault_remove` | 40303, 40092, 40093 |
-| O1-X | AC-O1X | `vault.refresh` | `POST /vaults/{vault}/refresh` | `vault_refresh` | 40401, 42900 |
-| O1-E | AC-O1E | `vault.export` | `GET /vaults/{vault}/export` | `vault_export` | 40096, 40401, 41310 |
+| O1-R | AC-O1R | `vault.list`, `vault.info` | `GET /vaults`, `GET /vaults/{vault}` | `vaults_list`, `vault_info` | 40096, 40401, 40306, 50302, 50402 |
+| O1-W | AC-O1W | `vault.create` | `POST /vaults` | `vault_create` | 40096, 40922, 40306, 50302, 50402 |
+| O1-M | AC-O1M | `vault.rename` | `POST /vaults/{vault}/rename` | `vault_rename` | 40096, 40401, 40922, 40306, 50302, 50402 |
+| O1-D | AC-O1D | `vault.delete` | `DELETE /vaults/{vault}?confirm=` | `vault_remove` | 40303, 40092, 40093, 40306, 50302, 50402 |
+| O1-X | AC-O1X | `vault.refresh` | `POST /vaults/{vault}/refresh` | `vault_refresh` | 40401, 42900, 40306, 50302, 50402 |
+| O1-E | AC-O1E | `vault.export` | `GET /vaults/{vault}/export` | `vault_export` | 40096, 40401, 41310, 40306, 50302, 50402 |
 
 ### O2 Folder
 
@@ -1059,17 +1103,17 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 | O2-W | AC-O2W | `folder.create` | `POST /folders` | `folder_create` | 40021, 40302, 40920 |
 | O2-M | AC-O2M | `folder.move`, `folder.copy` | `POST /folders/move`, `POST /folders/copy` | `folder_move`, `folder_copy` | 40400, 40920, 40302 |
 | O2-D | AC-O2D | `folder.delete` | `DELETE /folders?path=` | `folder_delete` | 40921, 40092, 40093 |
-| O2-E | AC-O2E | `folder.export` | `GET /folders/export` | `folder_export` | 40021, 40302, 40400 |
+| O2-E | AC-O2E | `folder.export` | `GET /folders/export` | `folder_export` | 40021, 40302, 40400, 40306, 50302, 50402 |
 
 ### O3 Note
 
 | 格 | AC | 入口 op | REST | MCP | 关键错误码 |
 |---|---|---|---|---|---|
-| O3-R | AC-O3R | `note.read`, `note.document_map` | `GET /vault/{path}`（Accept 变体） | `vault_read`, `vault_get_document_map` | 40400, 40402, 40005 |
+| O3-R | AC-O3R | `note.read`, `note.document_map` | `GET /vault/{path}`（Accept 变体）；`/active` 别名 | `vault_read`, `vault_get_document_map` | 40400, 40402, 40005, 50301 |
 | O3-Q | AC-O3Q | `search.simple`, `search.structured` | `POST /search/simple/`, `POST /search` | `search_simple`, `search_query` | 40090, 40070 |
-| O3-W | AC-O3W | `note.write`, `note.append`, `note.patch` | `PUT/POST/PATCH /vault/{path}` | `vault_write`, `vault_append`, `vault_patch` | 40005, 40900, 40930, 40402 |
+| O3-W | AC-O3W | `note.write`, `note.append`, `note.patch` | `PUT/POST/PATCH /vault/{path}`；`/active` 别名 | `vault_write`, `vault_append`, `vault_patch` | 40005, 40900, 40930, 40402 |
 | O3-M | AC-O3M | `file.move`, `file.copy` | `MOVE/COPY /vault/{path}` | `vault_move`, `vault_copy` | 40920, 40020, 40302 |
-| O3-D | AC-O3D | `file.delete` | `DELETE /vault/{path}` | `vault_delete` | 40400, 40092, 40093 |
+| O3-D | AC-O3D | `file.delete` | `DELETE /vault/{path}`；`/active` 别名 | `vault_delete` | 40400, 40092, 40093 |
 | O3-E | AC-O3E | `note.read`（md/json/html）, `note.write`, `note.patch`（YAML 校验 + ifMatch） | `GET/PUT/PATCH /vault/{path}` | `vault_read`, `vault_write`, `vault_patch` | 40005, 40930 |
 
 ### O4 Attachment
@@ -1081,7 +1125,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 | O4-W | AC-O4W | `attachment.write` | `PUT /vault/{path}` | `vault_write_binary` | 41310, 40302 |
 | O4-M | AC-O4M | `file.move`, `file.copy` | `MOVE/COPY /vault/{path}` | `vault_move`, `vault_copy` | 40920 |
 | O4-D | AC-O4D | `file.delete` | `DELETE /vault/{path}` | `vault_delete` | 40092, 40093 |
-| O4-E | AC-O4E | `attachment.read`（MIME）, `vault.export`, `folder.export` | `GET /vault/{path}`, `GET /vaults/{vault}/export`, `GET /folders/export` | `vault_read_binary`, `vault_export`, `folder_export` | 40400, 41310 |
+| O4-E | AC-O4E | `attachment.read`（MIME）, `vault.export`, `folder.export` | `GET /vault/{path}`, `GET /vaults/{vault}/export`, `GET /folders/export` | `vault_read_binary`, `vault_export`, `folder_export` | 40400, 41310, 40306, 50302, 50402 |
 
 ### O5 Property
 
@@ -1218,7 +1262,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
   }
   ```
 - **浏览器端**：companion `AdapterHost` 按 vault 注册 `{ adapterId: { opId: async (args, app) => result } }`，经既有 WS 通道（`ignis-local-rest-api`）上报 `adapter-register`；服务端调用走 `rpc.call(vaultId, 'adapter.invoke', {adapterId, op, args})`。
-- **契约**：新增适配器 = 一个描述符 + 一个 companion 注册调用；不改路由、不改 MCP switch、不改门管道（AC-E2）。适配器 op 在 `capabilities.adapters[].operations` 自述（AC-O13E）；`available=false` 时附 `unavailable_reason`。写能力默认不提供；若提供，必须声明 `mutating:true` 并自动走只读门/审计。
+- **契约**：新增适配器 = 一个描述符 + 一个 companion 注册调用；不改路由、不改 MCP switch、不改门管道（AC-E2）。适配器 op 在 `capabilities.adapters[].operations` 自述（AC-O13E）；`available=false` 时附 `unavailableReason`。写能力默认不提供；若提供，必须声明 `mutating:true` 并自动走只读门/审计。
 - **v1 内置 Dataview**：`dataview.detect`（O10-R）与 `dataview.query`（O10-Q/O10-E）；可用性错误码 `50301`/`50303`/`50304`（§6.10）。
 
 ### 9.3 E3 ExtensionBridge（`getPublicApi`）
@@ -1297,26 +1341,45 @@ backups/config/<fileName>/<backupId>.json         .obsidian 白名单配置原�
 
 ---
 
-## 12. 评审项与未决点
+## 12. 评审结论与修订记录（@void 2026-12-27：有条件通过 → M1–M6 / N1–N6 / 附加条件已落实）
 
-| ID | 事项 | 当前契约取值 | 需要谁确认 |
+### 12.1 D-C1…D-C12 结论与落实
+
+| ID | 结论 | 评审意见 / 条件 | 落实位置 |
 |---|---|---|---|
-| D-C1 | catalog `cells[]` 数组取代架构 D2 的单值 `cell`（共享原语一实现多格） | §1.8 | @void / @filter |
-| D-C2 | `ifMatch` 传输层 409/40930 vs 上游 lib 412 | §3.4 | @filter（AC-O3W） |
-| D-C3 | 列表分页用 `limit`/`offset` + 稳定排序；v1 不做 `Idempotency-Key` | §1.7、§3.4 | @void |
-| D-C4 | `POST /commands/{id}/` 返回 200 JSON（承载 `awaitingUserInteraction`）而非上游 204 | §6.12 | @filter |
-| D-C5 | `ui.open` 归 `mutating:true`（只读模式拒绝打开 UI）；`vault.refresh` 归 `mutating:false` | §3.1 | @void |
-| D-C6 | 只读模式下扩展 route/tool fail-closed | §3.1、§9.3 | @void / @filter |
-| D-C7 | `commandAllowlist` 默认 `[]`（fail-closed）；`plugin.list` 无离线磁盘回退 | §3.7、§6.11 | @wire（如与上手时间 S3 冲突） |
-| D-C8 | `plugin.list`/`base.query`/`dataview.*` 桥依赖；`plugin.enable` 离线写盘降级 | §3.6 | @filter（AC 核对） |
-| D-C9 | PRD §15 写「72 个 v1 矩阵格」，§8.2 逐格清点为 73 格（含 O6-D 独立格；不含负向 AC-O14X） | §8 | @wire 勘误 |
-| D-C10 | MCP 导出/二进制上限 1 MiB，超限 41310 并提示改用 REST | §1.7、§6.1/6.2 | @quill（README 说明） |
-| D-C11 | `.trash` `original_path` 冲突后缀还原为 best-effort 启发式（无 manifest） | §6.15 | @filter（AC-O15R 用例） |
-| D-C12 | 通用 `PUT/PATCH /vault/{path}` 写 `.obsidian` 白名单配置时走 config 写守护（备份 + JSON 校验 + `needsReload`） | §3.2 | @void |
+| D-C1 | ✅ 同意（带条件） | `cells[]` 取代架构 D2/§3.3 单值 `cell`（@void 确认）；cells 仅含 73 个 v1 矩阵格；契约测试断言 73/73 覆盖、无 v2 格；日志/审计字段统一 | §1.8、§1.9、§3.5、§8 |
+| D-C2 | ✅ 同意（带条件） | 传输层单点映射 `PreconditionFailedError` → 409/40930；lib 保持 412、上游测试不动；REST `PATCH` 与 MCP `vault_patch` 均加传输层测试（409 且文件不变）；FORK.md 记录 | §3.4、§7 #2 |
+| D-C3 | ✅ 同意 | offset 分页 + 无 `Idempotency-Key` 符合 DEV-149 D9 与 PRD Q6；响应形状按 N4 修正 | §1.7、§3.4 |
+| D-C4 | ❌ 否决 200 → 已改 | 保留上游 `204` + `X-Awaiting-User-Interaction` 响应头（REST）；MCP 仍返回 `awaitingUserInteraction` 字段（M3） | §1.6、§6.12 |
+| D-C5 | ✅ 同意 | `ui.open` mutating=true；`vault.refresh` mutating=false；refresh 可选留管理员审计（`audit.reads=true` 时记录） | §3.1、§6.1 |
+| D-C6 | ✅ 同意 | 只读下扩展 route 全拒、tool 仅 `readOnlyHint===true` 放行（缺注解即拒） | §3.1、§9.3 |
+| D-C7 | ✅ 同意 | `commandAllowlist` 默认 `[]`；补入配置键清单与 FORK 说明（DEV-149 D9 未列）；README 写开启方式（DEV-156）；不影响 S3 首写 | §3.7、§7 #11 |
+| D-C8 | ✅ 同意 | 与架构 D5/§6 O11 一致；离线 enable/disable 走 config 写守护 + `needsReload:true`；桥依赖 op 离线统一 50301 | §3.6、§6.2、§6.11 |
+| D-C9 | ✅ 确认 73/72 | §8.2 实点 73 v1 格 / 72 v1 AC（`AC-O6W` 覆盖 `O6-W`+`O6-D`）+ 1 负向 `AC-O14X` + 7 v2 行；PRD §15/DEV-148 由 @wire 勘误，架构 §2.1 由 @index 在 RFC 落地；§8 导语措辞已改 | §8 |
+| D-C10 | ✅ 同意 | MCP 1 MiB + 41310 + hint 走 REST；README 说明（DEV-156） | §1.7、§6.1、§6.2 |
+| D-C11 | ✅ 同意 | best-effort 启发式可接受；限制写明；AC-O15R 覆盖普通名与 ` 1` 冲突后缀；显式 `destination` 兜底 | §6.15 |
+| D-C12 | ✅ 同意（带条件） | JSON 失败不落盘、旧字节备份、原子写、`X-Needs-Reload`；`.obsidian/plugins/<id>/data.json` 经通用写时备份落 `backups/plugins/<id>/`（`plugin.backup.list` 可见）；`note.patch` 对 JSON 配置直接 `40091` | §3.2、§3.8、§7 #9 |
+
+### 12.2 阻塞必改（M1–M6）与随修订项（N1–N6）落实对照
+
+| 编号 | 评审项 | 改动位置 |
+|---|---|---|
+| M1 | `/active/*` 写路由纳入契约 | 新增 §6.3.1（`/active` 与 `/active/{target}` 按方法映射到 `note.read`/`note.document_map`/`note.write`/`note.append`/`note.patch`/`file.delete`/`ui.render`，同门同审计；MOVE/COPY `40500`）；§1.1、§5.3、§8 O3 行 |
+| M2 | 门顺序：schema 校验移到只读门后 | §2 管道重排（1 鉴权 → 2 vault → 3 op 解析 → 4 只读门 → 5 参数/schema 校验 → 6 路径 → 7 确认 → 8 功能策略 → 9–12）；只读确定性说明 |
+| M3 | D-C4：保留 204 + 响应头 | §1.6 新增 `X-Awaiting-User-Interaction`；§6.12 改为 `204` + 头 / MCP 字段；§7 移除原 200 偏离行 |
+| M4 | 确认门标志与 MCP `destructiveHint` 拆分；上游 18 工具注解原样保留 | §1.1 工具注解声明位；新增 §1.10 上游 18 工具注解表；§5 图例（D = 确认门）；§6.13 capabilities 字段 `confirmGate`/`mcpDestructiveHint`；§7 #8 |
+| M5 | JSON 字段命名统一 | §1.1 改为 **camelCase** 并新增覆盖标志命名规则；全文改齐：`hasMore`、`trashPath`、`originalPath`、`restoredTo`、`displacedTo`、`exportedAt`、`createdAt`、`apiVersion`、`sourcePlugin`、`unavailableReason`、`unknownKeys`、`requestId`、`allowBrokenLinks`/`overwrite`、`folder.move/copy` |
+| M6 | `admin.enabled` 作用域与回环 op 错误码一致 | §3.6 补充段、§3.7 `admin` 行（总开关：O1 W/M/D/X/E、O2-E、O4-E、O14 → `40306`）；§6.1 每个 vault op 补齐 `40306`/`50302`/`50402`；§6.2 `folder.export`；§6.14 `server.plugins.list/enable/disable` 补 `50402` |
+| N1 | `attachment.write` 错误列表自相矛盾 | §6.4：非法 base64 只归 `40091`，删除 `40094` |
+| N2 | `property.delete` REST 缺 `ifMatch` | §3.4；§6.5 加 `If-Match` 头（或 `?ifMatch=`）；§1.6 CORS 允许/暴露头 |
+| N3 | `audit.read` 的 `cells:["G4"]` 非矩阵格；日志 `cell` 与审计 `cells` 不一致 | §1.8 约束（`cells` 仅 73 格；非矩阵格 `cells: []` + `ac: "AC-G4"`）；§1.9/§2/§3.5 统一 `cells: string[]`；§5.17、§6.17 `audit.read` |
+| N4 | 分页形状不一致 | §1.7 统一 `items` 信封 + `{total, limit, offset, hasMore}`；§6.2 `folder.tree` 改 `items`；§6.15 `trash.find` 补 `total/limit/offset/hasMore` 与 `offset` 参数；§5.15 行 |
+| N5 | AC-O2M `overwrite=true` vs 契约 `allow_overwrite` | §1.1 覆盖标志规则；§6.2 `folder.move`/`folder.copy` 用 `overwrite`（对齐 AC-O2M）；`file.move`/`file.copy` 保留上游 `allowOverwrite`（AC-O3M） |
+| N6 | 过滤漏 `node_modules`；`vault.rename` 也返回 `path` | §3.2 #7、§6.1/6.2/6.4/6.7 过滤四项（`.obsidian`/`.trash`/`.git`/`node_modules`）；§6.1 路径例外改为 `vault.create` 与 `vault.rename` |
 
 **未验证/推断标注**
 
-- verified：上游 R1/R2 的 18 个 MCP 工具名与 schema、`/vault/*`、`/vaults`、`/tags/`、`/commands/`、`/search/*`、错误码表、`markdown.js` 的 `ifMatch` 412 与 `tests/markdown.test.js:15`、`tests/mcp-rpc.test.js:34`（`vault_list` 返回 `{files}`）、`routes.js:75` 调用未定义的 `service.renderHtml`、R2 `vault.js`/`settings.js`/`plugins.js`/`fs.js:718` 的校验规则与字段（固定 ref 浅克隆读取）。
+- verified：上游 R1/R2 的 18 个 MCP 工具名与 schema/注解（`mcp.js:3-26`）、`/vault/*`、`/active` 为 `router.all`（`routes.js:108`）、`/vaults`、`/tags/`、`/commands/`（`POST /commands/:id/` 204）、`/search/*`、错误码表、`markdown.js` 的 `ifMatch` 412 与 `tests/markdown.test.js:15`、`tests/mcp-rpc.test.js:34`（`vault_list` 返回 `{files}`）、`routes.js:75` 调用未定义的 `service.renderHtml`、`vault.js:4,72` 的 `SKIP_DIRS`（`.git`/`.trash`/`node_modules` 与 `.obsidian` 跳过）、R2 `vault.js`/`settings.js`/`plugins.js`/`fs.js:718` 的校验规则与字段（固定 ref 浅克隆读取；@void 复核一致）。
 - inferred：Obsidian `app.plugins.enablePlugin/disablePlugin` 与 `MarkdownRenderer` 在 Ignis 浏览器标签页内可用（与 PRD 源 A/C7 的依据一致）；`awaitingUserInteraction` 的检测实现（A 的语义移植）；Backup 目录权限继承 `dataDir`。
 - assumed：单 vault 或少量 vault（统计与列表规模小）；单小队串行写为主（offset 分页与 last-write-wins 的取舍前提）；`${IGNIS_API_KEY}` 展开由 AC-E5 实测，不在本契约验证范围。
 - 待 DEV-152 实测：`yaml.js`（上游自研 YAML 子集解析器）对 Obsidian Bases 实际 `.base` 语法（可能含更丰富 YAML）的覆盖度；若不足，需在 fork 内补足（不改上游测试）。
