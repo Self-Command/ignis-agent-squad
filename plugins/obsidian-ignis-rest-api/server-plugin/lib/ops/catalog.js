@@ -44,7 +44,7 @@ function coreOps() {
   return all().filter((op) => !op.dynamic);
 }
 
-// Upstream 18 MCP tools keep their original definitions/annotations in mcp.js (§1.10).
+// Upstream 18 MCP tools keep their names and annotations in mcp.js (§1.10); input schemas are extended additively (FORK.md #8).
 const UPSTREAM_TOOL_NAMES = Object.freeze(new Set([
   'vault_list', 'vault_read', 'vault_write', 'vault_read_binary', 'vault_write_binary', 'vault_append',
   'vault_patch', 'vault_delete', 'vault_move', 'vault_copy', 'vault_get_document_map', 'active_file_get_path',

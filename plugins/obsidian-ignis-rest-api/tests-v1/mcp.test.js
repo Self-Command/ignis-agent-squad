@@ -4,7 +4,22 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { makePlugin, makeTmp, makeExtensions, makeReq, makeRes, withServer } = require('./helpers/harness');
+const { makePlugin, makeTmp, makeExtensions, makeRpc, makeReq, makeRes, withServer } = require('./helpers/harness');
+
+// Strict client check: additionalProperties:false rejects any undeclared argument.
+function schemaProblems(schema, args) {
+  const problems = [];
+  for (const key of schema.required || []) if (!(key in args)) problems.push(`missing ${key}`);
+  for (const [key, value] of Object.entries(args)) {
+    const prop = schema.properties && schema.properties[key];
+    if (!prop) { problems.push(`undeclared ${key}`); continue; }
+    if (prop.type === 'integer' && !Number.isInteger(value)) problems.push(`${key} must be integer`);
+    if (prop.type === 'number' && typeof value !== 'number') problems.push(`${key} must be number`);
+    if (prop.type === 'boolean' && typeof value !== 'boolean') problems.push(`${key} must be boolean`);
+    if (prop.type === 'string' && typeof value !== 'string') problems.push(`${key} must be string`);
+  }
+  return problems;
+}
 
 async function rpcCall(plugin, method, params, extra = {}) {
   await withServer(plugin, async () => {});
@@ -111,6 +126,95 @@ test('MCP error shape: unknown tool 40400, binary >1MiB 41310 with REST hint, re
   assert.equal(denied.result.isError, true);
   assert.equal(denied.result.structuredContent.errorCode, 40301);
   assert.equal(fs.existsSync(path.join(dir, 'nope.md')), false);
+});
+
+test('MCP tools/list: upstream 18 input schemas declare the optional §6 parameters (additive extension)', async () => {
+  const dir = makeTmp();
+  const plugin = makePlugin({ vaults: { vault: dir } });
+  const list = await rpcCall(plugin, 'tools/list', {});
+  const tools = Object.fromEntries(list.result.tools.map((t) => [t.name, t]));
+
+  const added = {
+    vault_list: ['limit', 'offset'],
+    search_simple: ['pathPrefix', 'limit', 'offset'],
+    search_query: ['pathPrefix', 'limit', 'offset'],
+    tag_list: ['limit', 'offset'],
+    command_list: ['limit', 'offset'],
+    vault_delete: ['confirm'],
+    vault_move: ['allowBrokenLinks'],
+  };
+  const kept = {
+    vault_list: { vault: 'string', path: 'string' },
+    search_simple: { vault: 'string', query: 'string', contextLength: 'number' },
+    search_query: { vault: 'string', query: 'object' },
+    tag_list: { vault: 'string' },
+    command_list: { vault: 'string' },
+    vault_delete: { vault: 'string', path: 'string', permanent: 'boolean' },
+    vault_move: { vault: 'string', path: 'string', destination: 'string', allowOverwrite: 'boolean' },
+  };
+  for (const [name, props] of Object.entries(added)) {
+    const schema = tools[name].inputSchema;
+    assert.equal(schema.type, 'object', name);
+    assert.equal(schema.additionalProperties, false, name);
+    for (const p of props) {
+      assert.ok(schema.properties[p], `${name} inputSchema must declare ${p}`);
+      assert.equal(schema.required.includes(p), false, `${name}.${p} must stay optional`);
+    }
+    for (const [p, type] of Object.entries(kept[name])) {
+      assert.equal(schema.properties[p].type, type, `${name}.${p} upstream type changed`);
+    }
+  }
+  assert.deepEqual(tools.vault_list.inputSchema.required, []);
+  assert.deepEqual(tools.vault_delete.inputSchema.required, ['path']);
+  assert.deepEqual(tools.vault_move.inputSchema.required, ['path', 'destination']);
+  assert.deepEqual(tools.search_simple.inputSchema.required, ['query']);
+  assert.deepEqual(tools.search_query.inputSchema.required, ['query']);
+  assert.deepEqual(Object.keys(tools.vault_copy.inputSchema.properties), ['vault', 'path', 'destination', 'allowOverwrite']);
+  assert.deepEqual(tools.vault_move.annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+});
+
+test('MCP upstream tools: declared §6 parameters pass strict schema validation and reach the handler', async () => {
+  const dir = makeTmp();
+  const plugin = makePlugin({ vaults: { vault: dir } });
+  const list = await rpcCall(plugin, 'tools/list', {});
+  const schemas = Object.fromEntries(list.result.tools.map((t) => [t.name, t.inputSchema]));
+  const call = async (name, args) => {
+    assert.deepEqual(schemaProblems(schemas[name], args), [], `${name} arguments violate tools/list inputSchema`);
+    return rpcCall(plugin, 'tools/call', { name, arguments: args });
+  };
+  await call('vault_write', { path: 'notes/one.md', content: '---\ntags: [alpha]\nstatus: draft\n---\nneedle one\n' });
+  await call('vault_write', { path: 'notes/two.md', content: '---\ntags: [beta]\nstatus: done\n---\nneedle two\n' });
+  await call('vault_write', { path: 'other/three.md', content: 'needle three\n#alpha\n' });
+
+  const page = await call('vault_list', { path: '', limit: 1, offset: 1 });
+  assert.equal(page.result.structuredContent.files.length, 1);
+  assert.deepEqual(page.result._meta.pagination, { total: 2, limit: 1, offset: 1, hasMore: false });
+
+  const simple = await call('search_simple', { query: 'needle', pathPrefix: 'notes', limit: 1, offset: 0 });
+  assert.equal(simple.result.structuredContent.length, 1);
+  assert.match(simple.result.structuredContent[0].filename, /^notes\//);
+  assert.deepEqual(simple.result._meta.pagination, { total: 2, limit: 1, offset: 0, hasMore: true });
+
+  const structured = await call('search_query', { query: { '===': [{ var: 'frontmatter.status' }, 'draft'] }, pathPrefix: 'notes', limit: 10, offset: 0 });
+  assert.deepEqual(structured.result.structuredContent.map((r) => r.filename), ['notes/one.md']);
+
+  const tags = await call('tag_list', { limit: 1, offset: 0 });
+  assert.equal(tags.result.structuredContent.tags.length, 1);
+  assert.deepEqual(tags.result._meta.pagination, { total: 2, limit: 1, offset: 0, hasMore: true });
+
+  const moved = await call('vault_move', { path: 'notes/two.md', destination: 'notes/two-moved.md', allowBrokenLinks: true });
+  assert.equal(moved.result.structuredContent.newPath, 'notes/two-moved.md');
+
+  const deleted = await call('vault_delete', { path: 'other/three.md', permanent: true, confirm: 'other/three.md' });
+  assert.equal(deleted.result.isError, undefined);
+  assert.equal(fs.existsSync(path.join(dir, 'other/three.md')), false);
+
+  const rpc = makeRpc({ online: true, handlers: { 'commands.list': async () => [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }] } });
+  const online = makePlugin({ vaults: { vault: dir }, rpc });
+  assert.deepEqual(schemaProblems(schemas.command_list, { limit: 1, offset: 1 }), []);
+  const commands = await rpcCall(online, 'tools/call', { name: 'command_list', arguments: { limit: 1, offset: 1 } });
+  assert.deepEqual(commands.result.structuredContent, { commands: [{ id: 'b', name: 'Beta' }] });
+  assert.deepEqual(commands.result._meta.pagination, { total: 2, limit: 1, offset: 1, hasMore: false });
 });
 
 test('MCP extension tool: passthrough via bridge, readOnly fail-closed unless readOnlyHint=true', async () => {

@@ -114,6 +114,8 @@ Owner: @valve · Date: 2026-12-27
 | `open_file` | false | false | false | false |
 
 > 新工具注解由声明派生（§1.1）；`confirmGate`（确认门）与 MCP `destructiveHint` 是两个独立声明位——例如 `vault_move` 的 `destructiveHint:true` 是上游原有的覆盖风险信号，而覆盖写本身不需要 `confirm`（除 `permanent=true` 的删除外）。
+>
+> **上游工具 `inputSchema` 的附加式扩展**：上游 18 个工具的已有参数名、类型、`required` 列表与注解保持上游原样；§6 在这些工具上新增的可选参数——`vault_list` / `tag_list` / `command_list` 的 `limit` / `offset`，`search_simple` / `search_query` 的 `pathPrefix` / `limit` / `offset`，`vault_delete` 的 `confirm`，`vault_move` 的 `allowBrokenLinks`——同步声明在 `tools/list` 的 `inputSchema.properties` 中（均为可选，`required` 与 `additionalProperties:false` 不变；取值范围与默认值见 §6 各对象节）。按 `additionalProperties:false` 严格校验的客户端因此不会丢弃这些参数；只传上游参数的客户端不受影响。实现见 FORK.md 差异 #8。
 
 ---
 
@@ -1073,7 +1075,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 | 5 | 只读模式下扩展 route/tool fail-closed（tool 需 `readOnlyHint:true`） | G4（D-C6） |
 | 6 | `Accept: text/html` 离线返回 50301（不再用 fallback HTML），并补齐上游缺失的 `renderHtml` | AC-O16R；上游 `routes.js:75` vs `service.js:22` |
 | 7 | 新端点：`/vaults/{vault}`、`/folders*`、`/properties*`、`/graph*`、`/canvas*`、`/bases`、`/base*`、`/dataview*`、`/plugins*`、`/trash*`、`/server*`、`/extensions`、`/capabilities`、`/ui/active`、`/audit` | 本契约 §5 |
-| 8 | MCP 新工具、错误改为结构化 JSON 文本、`_meta.pagination`；**上游 18 个工具注解原样保留**（§1.10），新工具注解由 `mutating` / `confirmGate` / `mcpDestructiveHint` 声明派生（M4） | 本契约 §1.1/§1.4/§1.7 |
+| 8 | MCP 新工具、错误改为结构化 JSON 文本、`_meta.pagination`；**上游 18 个工具注解原样保留**（§1.10），新工具注解由 `mutating` / `confirmGate` / `mcpDestructiveHint` 声明派生（M4）；**上游 18 个工具 `inputSchema` 附加式扩展**声明 §6 新增的可选参数（§1.10 注） | 本契约 §1.1/§1.4/§1.7/§1.10 |
 | 9 | `folder.list` 等过滤 `.obsidian`/`.trash`/`.git`/`node_modules`；`note.write` 对 `.md` frontmatter 做 YAML 校验；`.obsidian` 通用写走 config 写守护（JSON 失败不落盘、旧字节备份、原子写、`X-Needs-Reload`）；`note.patch` 对 `.obsidian` 配置直接 `40091`；data.json 通用写备份落 `backups/plugins/<id>/`（D-C12 条件） | AC-O3E、§3.2 |
 | 10 | `plugin.enable/disable` 在线经 companion、离线写盘；`plugin.list` 需桥 | §3.6、AC-O11W |
 | 11 | 新增配置键 `commandAllowlist`（默认 `[]`，fail-closed；DEV-149 D9 未列） | D-C7；README（DEV-156）写开启方式 |
