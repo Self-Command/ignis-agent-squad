@@ -22,7 +22,7 @@ Owner: @valve · Date: 2026-12-27
 | 路径参数 | 新对象端点用 query 参数 `?path=<vault 相对路径>` 寻址（避免路径段编码歧义）；上游 `/vault/{path}` 保持路径段形式 |
 | 保留顶层前缀 | `vaults` `vault` `folders` `properties` `tags` `graph` `canvas` `base` `bases` `dataview` `plugins` `commands` `search` `trash` `server` `extensions` `capabilities` `audit` `ui` `open` `active` `mcp`。内置 catalog 路由先于 ExtensionBridge 动态路由匹配；扩展不得注册这些前缀（E3，§9.3） |
 | MCP 工具命名 | 上游 18 个工具名原样保留（`vault_list` … `open_file`）；新工具 `<object>_<verb>` 蛇形，如 `folder_create`、`tag_add`、`trash_restore`、`base_query`、`plugin_list` |
-| 工具注解 | 两个声明位分离：① `mutating` 驱动只读门与 `readOnlyHint = !mutating`；② `confirmGate` 驱动确认门（§3.3），与 MCP `destructiveHint` **无关**。上游 18 个工具的注解**原样保留**（§1.10，含 `vault_write`/`vault_patch`/`vault_move`/`vault_copy`/`command_execute` 的 `destructiveHint:true` 与 `open_file` 的 `idempotentHint:false`）；新工具的 `destructiveHint` 声明位为 `mcpDestructiveHint`（默认 `= mutating`，覆盖写/移动/删除/执行保留 G-B 风险信号），`idempotentHint` 按 §5 总表的 `Idem` 列派生，`openWorldHint = false` |
+| 工具注解 | 两个声明位分离：① `mutating` 驱动只读门与 `readOnlyHint = !mutating`；② `confirmGate` 驱动确认门（§3.3），与 MCP `destructiveHint` **无关**。上游 18 个工具的注解**原样保留**（§1.10，含 `vault_write`/`vault_patch`/`vault_move`/`vault_copy`/`command_execute` 的 `destructiveHint:true` 与 `open_file` 的 `idempotentHint:false`）；新工具的 `destructiveHint` 声明位为 `mcpDestructiveHint`（默认 `= mutating`，覆盖写/移动/删除/执行保留 G-B 风险信号），新工具的 `idempotentHint` 按 §5 总表的 `Idem` 列派生（上游 18 工具以 §1.10 为准，如 `open_file` 的 `idempotentHint:false`），`openWorldHint = false` |
 | JSON 字段 | **camelCase**（对齐上游 JSON 与架构 D9：`errorCode`、`targetType`、`defaultVault`、`coreOps`、`sourcePlugin`、`requestId`）；时间戳为 Unix 毫秒（沿用上游 `stat.ctime/mtime`）或 RFC 3339（审计/备份 `ts`/`createdAt`，均 UTC `Z`）；引擎版本沿用上游 `documentMap.version`（6 位十六进制字符串）。MCP 工具名、错误码常量、配置文件键保持各自既有命名风格（snake_case / UPPER_SNAKE / camelCase） |
 | 覆盖标志命名 | 新 op 一律 `overwrite`（对齐 AC-O2M 与 `base.create`/`trash.restore`）；上游兼容工具沿用上游参数名 `allowOverwrite`（`vault_move`/`vault_copy`）与 `Allow-Overwrite` 头（对应 AC-O3M）；`move` 的断链开关为新参数 `allowBrokenLinks`（REST 头 `Allow-Broken-Links`） |
 
@@ -75,7 +75,7 @@ Owner: @valve · Date: 2026-12-27
 | `X-Total-Count` / `X-Limit` / `X-Offset` / `X-Has-More` | 保留上游形状的分页端点（§1.7） | 数字 / `true` 或 `false` |
 | `X-Link-Warnings` | `MOVE` 在 `Allow-Broken-Links: true` 且存在断链时 | URL 编码的 JSON 数组（与 MCP `warnings` 同构） |
 | `X-Links-Rewritten` | 离线 `MOVE` 完成链接重写时 | 重写链接数 |
-| `X-Needs-Reload` | 经通用 `PUT/PATCH /vault/{path}` 写 `.obsidian` 白名单配置时 | `true` |
+| `X-Needs-Reload` | 经通用 `PUT /vault/{path}`（或经 `file.move`/`file.copy` 落入白名单的覆盖写）写 `.obsidian` 白名单配置时 | `true` |
 | `X-Awaiting-User-Interaction` | `POST /commands/{commandId}/`（204 响应） | `true` 或 `false`（MCP `command_execute` 另在结果体返回 `awaitingUserInteraction`） |
 
 **CORS**（扩展上游 `routes.js:56` 的允许头列表）：`Access-Control-Allow-Headers` 追加 `Allow-Broken-Links`、`X-Request-Id`、`If-Match`（上游已有）；`Access-Control-Expose-Headers` 覆盖上表全部新增响应头（上游已为 `*`）。REST 写 `OPTIONS` 预检不要求鉴权（上游行为 `204`）。
@@ -136,7 +136,7 @@ Owner: @valve · Date: 2026-12-27
 12 响应
 ```
 
-- **门顺序与架构 D3 一致**：`auth → vault → readOnly → path → confirm → audit`；op 解析在只读门前（只查表），参数/schema 校验在只读门后（M2）。因此只读模式下对任何写 op 的请求——无论参数是否合法——都返回 `40301`（AC-G4 结果确定）。
+- **门顺序与架构 D3 一致**：`auth → vault → readOnly → path → confirm → audit`；op 解析在只读门前（只查表），参数/schema 校验在只读门后（M2）。因此只读模式下，通过第 1–2 步（鉴权、vault 解析）后的任何写 op 请求——无论参数是否合法——都返回 `40301`（AC-G4 结果确定）。
 - **拒绝也要留痕**：第 4–8 步拒绝的请求，不写 `intent`（无副作用），但写一条 best-effort 的 `result` 审计 `{phase:"result", outcome:"error", errorCode, op, cells, target}`；该写入失败不改变拒绝响应。
 - 读 op 默认不写审计（`audit.reads=false`）；写 op 一定写 `intent` + `result`。`audit.read` 自身不产生读审计。
 - 新 op 登记即继承全部门；handler 内不得重复实现门逻辑。
@@ -238,7 +238,7 @@ Owner: @valve · Date: 2026-12-27
 | `allowVaultDelete` | `false` | vault 删除总开关（决策 4） |
 | `confirmDestructive` | `true` | 仅测试/诊断可关；关闭时仍写审计 `confirmUsed:false` |
 | `allowPublicRoutes` | `false` | 决策 7 |
-| `admin` | `{ "enabled": true }` | 回环管理面适配器**总开关**（M6）：`false` → 回环依赖 op 全部 `40306 ADMIN_DISABLED`（`vault.info/create/rename/delete/refresh/export`、`folder.export`、`server.*`，即 O1 W/M/D/X/E、O2-E、O4-E、O14）；不改变 `vault.list`（`ctx` 直读）与其余本地文件 op |
+| `admin` | `{ "enabled": true }` | 回环管理面适配器**总开关**（M6）：`false` → 回环依赖 op 全部 `40306 ADMIN_DISABLED`（`vault.info/create/rename/delete/refresh/export`、`folder.export`、`server.*`，即 O1 W/M/D/X/E〔含 O1-R 的 `vault.info`〕、O2-E、O4-E、O14）；不改变 `vault.list`（`ctx` 直读）与其余本地文件 op |
 | `commandAllowlist` | `[]` | O12-X 命令白名单；空表示全部拒绝（fail-closed）。DEV-149 D9 未列此键 → 记入 FORK.md；README 写开启方式（D-C7 条件） |
 | `audit` | `{ "enabled": true, "reads": false, "maxBytes": 10485760, "maxFiles": 10, "failClosed": true }` | §3.5 |
 
@@ -623,6 +623,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 | `DELETE ?permanent=&confirm=` | `file.delete` | 同上 | `permanent=true` 时 `confirm` 必须等于**解析后的活动文件路径**（`40092`/`40093`） |
 | `MOVE` / `COPY` | — | — | 上游拒绝：`40500`（`details.reason: "active_move_not_supported"`） |
 
+- `PUT`/`POST` 到 `/active/{target}` 走上游 targeted write，沿用 `note.patch` 的错误集（`40053`–`40059`、`40080` 等）。
 - 解析时机：活动文件路径解析在只读门（第 4 步）之后、路径门（第 6 步）之前；只读模式下写方法先被只读门 `40301` 拒绝（不触碰桥）。
 - 路径门检查**解析后的活动文件路径**（及 `/active/{target}` 的目标节段），不是字面量 `/active`；确认门的 `confirm` 同样以解析后的路径为准。
 - 审计与日志：`op` 记映射后的 op（`cells` 随该 op），`target` 记解析后的 vault 相对路径；未解析前的桥失败按 `ui.render`/桥依赖规则记 `50301`。
@@ -1255,7 +1256,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
   AdapterDescriptor = {
     id, name, sourcePlugin, requiresBridge: boolean,
     operations: [{
-      op, mcp, cells, mutating, destructive,
+      op, mcp, cells, mutating, confirmGate, mcpDestructiveHint,
       rest: { method, path }, input: <JSON Schema>, output: <shape>,
       availability(state) -> ok | "PLUGIN_NOT_ENABLED" | "PLUGIN_NOT_INSTALLED" | "BRIDGE_OFFLINE"
     }]
