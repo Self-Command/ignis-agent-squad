@@ -171,6 +171,25 @@ function vaultStatsSync(root) {
   return stats;
 }
 
+// Ignis' /api/vault/rename and /api/vault/remove only touch the vault directory; they do not
+// update this plugin's enabledVaults list. Ignis' disable route also rejects ids whose directory
+// is already gone, so the old id has to be disabled before the rename/remove and (for rename)
+// the new id enabled after it. Disabling the last enabled vault unloads the plugin mid-request
+// (Ignis calls shutdown(), which nulls ctx/admin): keep the old ctx reachable through the
+// captured admin client until the follow-up enable re-registers, and restore the unloaded
+// shape when no enable follows.
+async function detachVaultFromPlugin(plugin, admin, vaultId, req) {
+  const savedCtx = plugin.ctx;
+  await admin.pluginDisable(plugin.id, vaultId, req);
+  const unloaded = !plugin.ctx;
+  if (unloaded && savedCtx) plugin.ctx = savedCtx;
+  return { savedCtx, unloaded };
+}
+
+function settleDetachedCtx(plugin, savedCtx, unloaded) {
+  if (unloaded && plugin.ctx === savedCtx) plugin.ctx = null;
+}
+
 function registerVaultOps() {
   define({
     op: 'vault.list', cells: ['O1-R'], rest: { method: 'GET', path: '/vaults' }, mcp: 'vaults_list',
@@ -231,8 +250,26 @@ function registerVaultOps() {
         const root = c.plugin.ctx.config.getVaultPath(c.vaultId) || null;
         return { ok: true, id: c.vaultId, path: root, renamed: false };
       }
-      if (c.plugin.ctx.getEnabledVaults().includes(name)) throw makeError('VAULT_ALREADY_EXISTS');
-      const res = await c.plugin.admin.vaultRename(c.vaultId, name, c.req);
+      const plugin = c.plugin;
+      const admin = plugin.admin;
+      const oldId = c.vaultId;
+      if (plugin.ctx.getEnabledVaults().includes(name)) throw makeError('VAULT_ALREADY_EXISTS');
+      const { savedCtx, unloaded } = await detachVaultFromPlugin(plugin, admin, oldId, c.req);
+      let res;
+      try {
+        res = await admin.vaultRename(oldId, name, c.req);
+      } catch (e) {
+        try { await admin.pluginEnable(plugin.id, oldId, c.req); } catch { /* rename failed; rollback of the enabled list is best effort */ }
+        settleDetachedCtx(plugin, savedCtx, unloaded);
+        throw e;
+      }
+      try {
+        await admin.pluginEnable(plugin.id, name, c.req);
+      } catch (e) {
+        settleDetachedCtx(plugin, savedCtx, unloaded);
+        throw e;
+      }
+      if (plugin.config && plugin.config.defaultVault === oldId) plugin.config.defaultVault = name;
       return { ok: true, id: res.id || name, path: res.path || null, renamed: true };
     },
   });
@@ -243,7 +280,19 @@ function registerVaultOps() {
     mcpSchema: { type: 'object', properties: { vault: { type: 'string' }, confirm: { type: 'string' } }, required: ['confirm'], additionalProperties: false },
     mutating: true, confirmGate: true, mcpDestructiveHint: true, idempotent: false, admin: true,
     handler: async (c) => {
-      await c.plugin.admin.vaultRemove(c.vaultId, c.req);
+      const plugin = c.plugin;
+      const admin = plugin.admin;
+      const id = c.vaultId;
+      const { savedCtx, unloaded } = await detachVaultFromPlugin(plugin, admin, id, c.req);
+      try {
+        await admin.vaultRemove(id, c.req);
+      } catch (e) {
+        try { await admin.pluginEnable(plugin.id, id, c.req); } catch { /* remove failed; rollback of the enabled list is best effort */ }
+        settleDetachedCtx(plugin, savedCtx, unloaded);
+        throw e;
+      }
+      settleDetachedCtx(plugin, savedCtx, unloaded);
+      if (plugin.config && plugin.config.defaultVault === id) plugin.config.defaultVault = null;
       return { ok: true };
     },
   });

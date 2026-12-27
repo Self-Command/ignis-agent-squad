@@ -63,6 +63,7 @@ attribution files.
 11. **`commandAllowlist`** (default `[]`, fail-closed) — not listed in DEV-149 D9; see contract §3.7 and the README (DEV-156) for enabling.
 12. **Auth comparison** uses `crypto.timingSafeEqual` (behaviour equivalent for correct keys).
 13. **Error bodies** add `details`, `hint`, `requestId` and the `X-Request-Id` response header (additive to `{message, errorCode}`).
+14. **Vault lifecycle vs. `enabledVaults`**: Ignis `/api/vault/rename` and `/api/vault/remove` only touch the vault directory and do not update `plugin-config.json` (and Ignis' `/api/plugins/:id/disable` rejects ids whose directory is already gone). The catalog handlers therefore disable the old id through the loopback admin API before the rename/remove, enable the new id after a rename (rolling the old id back if the Ignis call fails), update/clear `config.defaultVault` in memory when it named the old vault, and tolerate Ignis unloading the plugin mid-request when the last enabled vault is renamed (re-registered by the follow-up enable). Pinned by `tests-v1/vault-lifecycle-enabled.test.js`.
 
 ## Companion / inferred behaviour
 
