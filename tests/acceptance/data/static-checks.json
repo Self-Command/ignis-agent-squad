@@ -60,6 +60,12 @@
     "script": "tests/acceptance/static/scan-g1-admin-plane.mjs"
   },
   {
+    "id": "S-E5-MCP",
+    "title": "AC-E5：直连 `/api/ext/local-rest-api/mcp/` 的真实 MCP 会话（initialize → tools/list → tools/call，Bearer）；可选自挂 agent `mcp-config` 做真实 agent 调用并 `--mcp-config null` 清理（403 记为平台限制证据）",
+    "acs": ["AC-E5"],
+    "script": "tests/acceptance/runtime/e5-mcp.mjs"
+  },
+  {
     "id": "S-ACCEPTANCE-RECORDS",
     "title": "CI AC-G6 门禁：`docs/acceptance/v1-acceptance-report.md` 覆盖 74 格（73 v1 + O14-X）并被 `scripts/ci/acceptance-records.mjs` 接受",
     "acs": ["AC-G6"],

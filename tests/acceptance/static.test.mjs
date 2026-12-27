@@ -149,7 +149,10 @@ describe('S-G2-hardcoding', () => {
 });
 
 describe('S-G3-source-map', () => {
-  const fixture = [
+  const cell = (id, source) => ({ cell: id, source, isV2: false, isNegative: false });
+
+  // Compact layout fixture (one row per cell, inline owner/repo @ ref).
+  const legacyFixture = [
     '# Source map',
     '',
     '| cell | source | relation | license | evidence |',
@@ -158,28 +161,93 @@ describe('S-G3-source-map', () => {
     '| O2-W | `Nystik-gh/ignis` @ `10ad585` | 移植 | 仅语义借鉴（AGPL-3.0） | fs.js |',
     '| O9-R | `aaronsb/obsidian-mcp-plugin` @ `df5655b`; 检索 https://example.com/a https://example.com/b | 新建 | MIT | 检索记录 |',
   ].join('\n');
+  const legacyCells = [cell('O1-R', ''), cell('O2-W', ''), cell('O9-R', '')];
 
-  it('accepts a source map that matches the expected cells', () => {
-    const result = checkG3({ sourceMapText: fixture, v1Cells: ['O1-R', 'O2-W', 'O9-R'] });
+  // Structured layout fixture mirroring docs/research/source-map.md §1/§4/§5/§6.
+  const structuredFixture = [
+    '# Source map',
+    '',
+    '## 1. Fixed refs',
+    '',
+    '| 代号 | 仓库 | 固定 ref | 完整 SHA | 许可证 | 关系 |',
+    '|---|---|---|---|---|---|',
+    '| **R1** | `a/one` | `aaaaaaa` | `aaaaaaa0000000000000000000000000000000` | MIT | x |',
+    '| **A** | `b/two` | `bbbbbbb` | `bbbbbbb0000000000000000000000000000000` | MIT | x |',
+    '| **C** | `c/three` | `ccccccc` | `ccccccc0000000000000000000000000000000` | Apache-2.0 | x |',
+    '',
+    '## 4. Per-cell rows',
+    '',
+    '| 格 | 来源 | 源仓库 @ ref | 关系 | 许可证 | 证据 | 检索证据 |',
+    '|---|---|---|---|---|---|---|',
+    '| O1-R | R1 | R1 @ `aaaaaaa` | 复用 | MIT | x | — |',
+    '| O2-W | R1+新 | R1 @ `aaaaaaa` | 复用 + 新建 | MIT | x | N-01 |',
+    '| O4-R | C | C @ `ccccccc` | 移植 | Apache-2.0 | x | — |',
+    '| O1-Q | — | — | 不适用 | — | — | — |',
+    '',
+    '## 5. New evidence',
+    '',
+    '| 编号 | 覆盖的「新建」格 | 新建内容 | 检索链接 | 当日观察 | 结论与理由 |',
+    '|---|---|---|---|---|---|',
+    '| **N-01** | O2-W | thing | 1. [a](https://example.com/a)<br>2. [b](https://example.com/b) | 0 | no source available; built new module |',
+    '',
+    '## 6. v2',
+    '',
+    '| 行 | 格 | 处理 | 依据 |',
+    '|---|---|---|---|',
+    '| O5-M | x | v2 | y |',
+    '',
+    '## 7. other',
+  ].join('\n');
+  const structuredCells = [
+    cell('O1-R', 'R1 复用（routes）'),
+    cell('O2-W', 'R1 复用 + 新（校验）'),
+    cell('O4-R', 'C 移植（pathPrefix）'),
+    { cell: 'O5-M', source: 'v2', isV2: true, isNegative: false },
+  ];
+
+  it('accepts a compact source map that matches the expected cells', () => {
+    const result = checkG3({ sourceMapText: legacyFixture, prdCells: legacyCells });
     assert.equal(result.status, 'pass', JSON.stringify(result.findings, null, 2));
     assert.equal(result.refs.length, 3);
   });
 
-  it('fails on a missing cell row, missing ref, or under-evidenced 新建 cell', () => {
-    const missing = checkG3({ sourceMapText: fixture, v1Cells: ['O1-R', 'O2-W', 'O9-R', 'O4-W'] });
+  it('accepts the structured source-map layout with §1/§4/§5/§6', () => {
+    const result = checkG3({ sourceMapText: structuredFixture, prdCells: structuredCells });
+    assert.equal(result.status, 'pass', JSON.stringify(result.findings, null, 2));
+    assert.equal(result.layout, 'structured');
+    assert.equal(result.refs.length, 3);
+    assert.equal(result.newEvidence, 1);
+  });
+
+  it('fails on a missing cell row, missing ref, or under-evidenced 新建 cell (compact)', () => {
+    const missing = checkG3({ sourceMapText: legacyFixture, prdCells: [...legacyCells, cell('O4-W', '')] });
     assert.equal(missing.status, 'fail');
     assert.ok(missing.findings.some((f) => f.rule === 'missing-cell-row' && f.cell === 'O4-W'));
 
     const noRef = '| O1-R | Sxin0v0/obsidian-ignis-rest-api | 复用 | MIT | x |\n| O2-R | a/b @ c000000 | 移植 | MIT | x |\n| O3-R | d/e @ f000000 | 移植 | MIT | x |';
-    const r2 = checkG3({ sourceMapText: noRef, v1Cells: ['O1-R', 'O2-R', 'O3-R'] });
+    const r2 = checkG3({ sourceMapText: noRef, prdCells: [cell('O1-R', ''), cell('O2-R', ''), cell('O3-R', '')] });
     assert.ok(r2.findings.some((f) => f.rule === 'missing-ref' && f.cell === 'O1-R'));
 
-    const weakNew = fixture.replace('https://example.com/b', 'no-link');
-    const r3 = checkG3({ sourceMapText: weakNew, v1Cells: ['O1-R', 'O2-W', 'O9-R'] });
+    const weakNew = legacyFixture.replace('https://example.com/b', 'no-link');
+    const r3 = checkG3({ sourceMapText: weakNew, prdCells: legacyCells });
     assert.ok(r3.findings.some((f) => f.rule === 'new-cell-needs-2-evidence' && f.cell === 'O9-R'));
   });
 
-  it('current repository check has 0 findings (blocked until DEV-156 lands)', () => {
+  it('fails on source-token drift, ref drift, or missing 新建 evidence (structured)', () => {
+    const drift = structuredFixture.replace('| O2-W | R1+新 |', '| O2-W | R1 |');
+    const r1 = checkG3({ sourceMapText: drift, prdCells: structuredCells });
+    assert.ok(r1.findings.some((f) => f.rule === 'source-token-mismatch' && f.cell === 'O2-W'));
+
+    const refDrift = structuredFixture.replace('| O4-R | C | C @ `ccccccc` |', '| O4-R | C | C @ `9999999` |');
+    const r2 = checkG3({ sourceMapText: refDrift, prdCells: structuredCells });
+    assert.ok(r2.findings.some((f) => f.rule === 'ref-mismatch' && f.cell === 'O4-R'));
+
+    const noEvidence = structuredFixture.replace('| 复用 + 新建 | MIT | x | N-01 |', '| 复用 + 新建 | MIT | x | — |');
+    const r3 = checkG3({ sourceMapText: noEvidence, prdCells: structuredCells });
+    assert.ok(r3.findings.some((f) => f.rule === 'missing-new-evidence' && f.cell === 'O2-W'));
+  });
+
+  it('current repository check has 0 findings', () => {
     const result = checkG3();
     assert.equal(result.findings.length, 0, JSON.stringify(result.findings, null, 2));
     assert.ok(['blocked', 'pass'].includes(result.status), `unexpected status ${result.status}`);

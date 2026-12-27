@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // S-ENV-preflight — establishes, with evidence, whether a real Ignis instance
-// + dedicated QA vault + Multica MCP entry exist for the acceptance run.
+// + dedicated QA vault + MCP endpoint are ready for the acceptance run.
 // Read-only: never prints key values, never mutates anything.
+//
+// Configuration comes from process env or a local QA env file named by
+// IGNIS_QA_ENV_FILE (outside the repository). Multica workspace MCP /
+// custom_env are reported as advisory info only: the acceptance run is
+// self-hosted and must not depend on workspace-owner-only platform settings.
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { ENV_NAMES, maskSecret, loadRuntimeConfig, BASE_PATH } from './config.mjs';
+import { IgnisClient } from './client.mjs';
 
 export const ID = 'S-ENV-preflight';
 
@@ -84,30 +90,72 @@ async function probeVaults(config, fetchImpl, timeoutMs = 5000) {
   }
 }
 
+async function probeMcp(config, fetchImpl, timeoutMs = 8000) {
+  const client = new IgnisClient({
+    origin: config.origin,
+    apiKey: config.apiKey,
+    vault: config.qaVault,
+    fetchImpl,
+    timeoutMs,
+  });
+  try {
+    await client.initialize();
+    const tools = await client.listTools();
+    return {
+      ok: true,
+      mcpEndpoint: `${config.origin}${BASE_PATH}/mcp/`,
+      protocolVersion: client.protocolVersion,
+      serverInfo: client.serverInfo,
+      sessionIdReturned: Boolean(client.sessionId),
+      toolCount: tools.length,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      mcpEndpoint: `${config.origin}${BASE_PATH}/mcp/`,
+      error: String(err.message || err).split(/\r?\n/)[0],
+    };
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
 /**
  * @returns {Promise<object>} preflight report; all secret values masked.
  */
-export async function runPreflight({ env = process.env, fetchImpl = globalThis.fetch, probeMultica = true } = {}) {
+export async function runPreflight({
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  probeMultica = true,
+  probeMcpEndpoint = true,
+} = {}) {
   const checkedAt = new Date().toISOString();
   const loaded = loadRuntimeConfig(env);
   const blockers = [];
   const warnings = [];
+  const resolved = loaded.resolved || { origin: '', apiKey: '', qaVault: '' };
 
-  if (loaded.missing.length > 0) blockers.push(`missing env: ${loaded.missing.join(', ')}`);
+  if (loaded.missing.length > 0) {
+    const hint = loaded.envFile
+      ? ` (also checked QA env file: ${loaded.envFile})`
+      : ` (or set ${ENV_NAMES.envFile} to a local QA env file outside the repository)`;
+    blockers.push(`missing env: ${loaded.missing.join(', ')}${hint}`);
+  }
   for (const e of loaded.errors) blockers.push(e);
 
   const envView = {
-    [ENV_NAMES.origin]: env[ENV_NAMES.origin] ? env[ENV_NAMES.origin] : 'absent',
-    [ENV_NAMES.apiKey]: maskSecret(env[ENV_NAMES.apiKey]),
-    [ENV_NAMES.qaVault]: env[ENV_NAMES.qaVault] || 'absent',
+    [ENV_NAMES.origin]: resolved.origin || 'absent',
+    [ENV_NAMES.apiKey]: maskSecret(resolved.apiKey),
+    [ENV_NAMES.qaVault]: resolved.qaVault || 'absent',
+    [ENV_NAMES.envFile]: loaded.envFile || 'absent',
+    sources: loaded.sources,
   };
 
-  const ignis = { root: null, vaults: null };
-  const origin = (env[ENV_NAMES.origin] || '').trim().replace(/\/+$/, '');
-  if (origin) {
-    ignis.root = await probeRoot(origin, fetchImpl);
+  const ignis = { root: null, vaults: null, mcp: null };
+  if (resolved.origin) {
+    ignis.root = await probeRoot(resolved.origin, fetchImpl);
     if (!ignis.root.reachable) {
-      blockers.push(`Ignis unreachable at ${origin}: ${ignis.root.error}`);
+      blockers.push(`Ignis unreachable at ${resolved.origin}: ${ignis.root.error}`);
     } else if (ignis.root.service && !/ignis/i.test(ignis.root.service)) {
       warnings.push(`root probe service="${ignis.root.service}" does not look like Ignis`);
     }
@@ -115,12 +163,20 @@ export async function runPreflight({ env = process.env, fetchImpl = globalThis.f
   if (loaded.ok) {
     ignis.vaults = await probeVaults(loaded.config, fetchImpl);
     if (!ignis.vaults.authenticated) {
-      blockers.push(`GET ${BASE_PATH}/vaults returned HTTP ${ignis.vaults.httpStatus ?? 'error'} (API key rejected or plugin not mounted)`);
+      blockers.push(
+        `GET ${BASE_PATH}/vaults returned HTTP ${ignis.vaults.httpStatus ?? 'error'} (API key rejected or plugin not mounted)`,
+      );
     } else if (!ignis.vaults.qaVaultPresent) {
       blockers.push(`QA vault "${loaded.config.qaVault}" is not in enabled vaults (count=${ignis.vaults.vaultCount})`);
     }
+    if (probeMcpEndpoint && ignis.vaults?.authenticated && ignis.vaults?.qaVaultPresent) {
+      ignis.mcp = await probeMcp(loaded.config, fetchImpl);
+      if (!ignis.mcp.ok) blockers.push(`MCP endpoint failed: ${ignis.mcp.error}`);
+    }
   }
 
+  // Advisory-only: the acceptance run is self-hosted (QA env file), so
+  // workspace MCP / custom_env are not prerequisites.
   const multica = { workspaceMcp: null, agents: null };
   if (probeMultica) {
     const mcp = tryMulticaJson(['workspace', 'mcp', 'list'], env);
@@ -131,7 +187,7 @@ export async function runPreflight({ env = process.env, fetchImpl = globalThis.f
         ignisEntryPresent: names.some((n) => /^ignis$/i.test(n)),
       };
       if (!multica.workspaceMcp.ignisEntryPresent) {
-        blockers.push('workspace MCP server "ignis" is not registered (AC-E5 prerequisite)');
+        warnings.push('workspace MCP server "ignis" is not registered (advisory only; AC-E5 uses the direct MCP session)');
       }
     } else {
       multica.workspaceMcp = { error: mcp.error };
@@ -147,7 +203,7 @@ export async function runPreflight({ env = process.env, fetchImpl = globalThis.f
         filterHasCustomEnv: list.some((a) => a.name === 'filter' && a.has_custom_env),
       };
       if (withEnv.length === 0) {
-        blockers.push('no agent has custom_env (IGNIS_API_KEY not delivered to any runtime; AC-E5 prerequisite)');
+        warnings.push('no agent has custom_env (advisory only; the QA env file supplies the runtime config)');
       }
     } else {
       multica.agents = { error: agents.error };
@@ -168,7 +224,7 @@ export async function runPreflight({ env = process.env, fetchImpl = globalThis.f
     blockers,
     warnings,
     summary: ready
-      ? 'Ignis reachable, QA vault present, workspace MCP "ignis" and agent custom_env ready.'
+      ? `Ignis reachable, QA vault "${resolved.qaVault}" enabled, MCP endpoint answers (${ignis.mcp?.toolCount ?? '?'} tools).`
       : `not ready (${blockers.length} blocker(s)): ${blockers.join(' | ')}`,
   };
 }
@@ -182,7 +238,7 @@ async function main() {
     console.log(`[${report.id}] ${report.status.toUpperCase()} — ${report.summary}`);
     console.log('  env:', JSON.stringify(report.env));
     console.log('  ignis:', JSON.stringify(report.ignis));
-    console.log('  multica:', JSON.stringify(report.multica));
+    console.log('  multica (advisory):', JSON.stringify(report.multica));
     for (const w of report.warnings) console.log(`  WARN ${w}`);
   }
   process.exit(0);

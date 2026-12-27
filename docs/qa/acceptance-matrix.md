@@ -102,7 +102,7 @@
 | **AC-E2** | 新增适配器只需注册、不改核心操作路由，经统一原语暴露并计入能力自述；v1 至少 Dataview 适配器通过。 | 适配器协议：`adapters/registry.js` 描述符 + companion AdapterHost；v1 内置 Dataview | `dataview.detect`, `dataview.query`, `capability.list` | `S-CONTRACT`, `R-AC-E2` |
 | **AC-E3** | 测试扩展 `getPublicApi` 注册后，路由与 MCP 工具均可见可调（同 AC-O13X）。 | ExtensionBridge（`getPublicApi` → `addRoute`/`addMcpTool`） | `extension.list`, `capability.list`, `extension.route`, `extension.tool` | `R-AC-E3` |
 | **AC-E4** | 同 AC-O12X。 | `command.list` / `command.execute`（白名单 + 只读门 + 交互检测） | `command.list`, `command.execute` | `R-AC-E4` |
-| **AC-E5** | 按 README 把插件 `/mcp/` 配为 workspace MCP 并挂到 agent；agent 运行时 `tools/list` 可见且至少一次调用成功。 | Multica workspace MCP（`ignis`）→ `POST {BASE}/mcp/`；header `Authorization: Bearer ${IGNIS_API_KEY}` + `X-Ignis-Vault` | — | `S-ENV-preflight`, `X-E5-1` |
+| **AC-E5** | 按 README 把插件 `/mcp/` 配为 workspace MCP 并挂到 agent；agent 运行时 `tools/list` 可见且至少一次调用成功。 | Multica workspace MCP（`ignis`）→ `POST {BASE}/mcp/`；header `Authorization: Bearer ${IGNIS_API_KEY}` + `X-Ignis-Vault` | — | `S-ENV-preflight`, `X-E5-1`, `S-E5-MCP` |
 | **AC-E6** | 创建 autopilot → `trigger` 立即运行 → `autopilot runs` 成功且有结果；依赖缺失时错误可见、不静默失败。 | `multica autopilot create/trigger/runs`（引用 skill；插件无新入口） | — | `R-AC-E6` |
 | **AC-E7** | 插件在真实 Ignis 上经 `/api/ext/local-rest-api` 挂载并按 vault 启停；上游 `tests/`（8 个文件）全部通过。 | Ignis server-plugin 契约：`id: local-rest-api`，挂载 `/api/ext/{pluginId}`，按 vault 启停 | — | `S-G5-upstream-tests`, `X-G5-1`, `R-AC-E7` |
 | **AC-E8** | 插件 API 表面不存在任意 eval 或 `/api/exec`、`/api/proxy` 代理；代码评审确认。 | 负向：无任意 eval、无 `/api/exec`、`/api/proxy` 代理 | — | `S-G1-admin-plane`, `S-CONTRACT`, `X-NEG-1`, `X-NEG-2`, `S-IMPL-NEGATIVE` |
@@ -175,6 +175,7 @@
 | `S-G4-secret-scan` | G4/G-C：仓库文本 secret scan 0 命中（未改动的上游文件按 sha256 跳过） | AC-G4 | `tests/acceptance/static/secret-scan.mjs` |
 | `S-G5-upstream-tests` | G5：上游 8 测试文件未改动且全部通过；上游 LICENSE/署名原样保留 | AC-G5, AC-E7 | `tests/acceptance/static/check-g5-upstream-tests.mjs` |
 | `S-E1-skill-constraints` | E1：skill 文本不含管理面 URL / 密钥 / 用户硬编码（契约 §9.1） | AC-E1, AC-G1 | `tests/acceptance/static/scan-g1-admin-plane.mjs` |
+| `S-E5-MCP` | AC-E5：直连 `/api/ext/local-rest-api/mcp/` 的真实 MCP 会话（initialize → tools/list → tools/call，Bearer）；可选自挂 agent `mcp-config` 做真实 agent 调用并 `--mcp-config null` 清理（403 记为平台限制证据） | AC-E5 | `tests/acceptance/runtime/e5-mcp.mjs` |
 | `S-ACCEPTANCE-RECORDS` | CI AC-G6 门禁：`docs/acceptance/v1-acceptance-report.md` 覆盖 74 格（73 v1 + O14-X）并被 `scripts/ci/acceptance-records.mjs` 接受 | AC-G6 | `tests/acceptance/report.test.mjs（调用 scripts/ci/acceptance-records.mjs）` |
 | `S-REPORT-integrity` | 证据约束：报告 AC 集合与矩阵一致；pass/fail 行必须有证据与日期；blocked 行必须有阻塞项 | AC-G6 | `tests/acceptance/report.test.mjs` |
 | `S-ENV-preflight` | 验收环境预检：真实 Ignis + 测试 vault + Multica MCP 是否就绪（只读，不打印密钥） | AC-G6, AC-E5 | `tests/acceptance/runtime/preflight.mjs` |

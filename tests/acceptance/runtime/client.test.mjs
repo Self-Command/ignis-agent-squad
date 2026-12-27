@@ -4,9 +4,14 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { IgnisClient, McpError, parseToolResult } from './client.mjs';
-import { loadRuntimeConfig, maskSecret, BASE_PATH } from './config.mjs';
+import { loadRuntimeConfig, parseQaEnvText, maskSecret, BASE_PATH, ENV_NAMES } from './config.mjs';
 import { runPreflight } from './preflight.mjs';
+import { runE5, agentMcpSelfTest, buildMcpConfig } from './e5-mcp.mjs';
+import { REPO_ROOT } from '../lib/repo.mjs';
 
 const KEY = 'test-key-not-a-real-secret';
 
@@ -63,13 +68,41 @@ function startMock() {
             JSON.stringify({
               jsonrpc: '2.0',
               id: msg.id,
-              result: { tools: [{ name: 'vault_list' }, { name: 'folder_create' }] },
+              result: {
+                tools: [
+                  { name: 'vault_list' },
+                  { name: 'vault_read' },
+                  { name: 'folder_create' },
+                  { name: 'capabilities_list' },
+                  { name: 'trash_list' },
+                ],
+              },
             }),
           );
           return;
         }
         if (msg.method === 'tools/call') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
+          if (msg.params.name === 'capabilities_list') {
+            res.end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: {
+                  isError: false,
+                  content: [{ type: 'text', text: '{}' }],
+                  structuredContent: {
+                    apiVersion: '1',
+                    vault: 'ignis-qa-vault',
+                    coreOps: Array.from({ length: 79 }, (_, i) => ({ op: `op.${i}` })),
+                    policy: { readOnly: false },
+                  },
+                  _meta: { requestId: 'req-cap-1' },
+                },
+              }),
+            );
+            return;
+          }
           if (msg.params.name === 'vault_list') {
             res.end(
               JSON.stringify({
@@ -201,7 +234,7 @@ describe('IgnisClient against a local mock server', () => {
 
   it('performs the MCP initialize handshake over SSE and reuses the session id', async () => {
     const tools = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name), ['vault_list', 'folder_create']);
+    assert.deepEqual(tools.map((t) => t.name), ['vault_list', 'vault_read', 'folder_create', 'capabilities_list', 'trash_list']);
     assert.equal(client.sessionId, 'sess-1');
     assert.equal(client.protocolVersion, '2025-06-18');
     const listReq = mock.state.requests.find((r) => r.body.includes('"tools/list"'));
@@ -238,8 +271,8 @@ describe('environment preflight', () => {
     IGNIS_QA_VAULT: 'ignis-qa-vault',
   };
 
-  const okFetch = async (url) => {
-    if (url.endsWith('/')) {
+  const okFetch = async (url, init = {}) => {
+    if (/^https?:\/\/[^/]+\/$/.test(url)) {
       return new Response(JSON.stringify({ status: 'OK', service: 'ignis', authRequired: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -251,6 +284,30 @@ describe('environment preflight', () => {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (url.endsWith(`${BASE_PATH}/mcp/`)) {
+      const msg = JSON.parse(init.body || '{}');
+      if (!msg.id) return new Response('', { status: 202 });
+      if (msg.method === 'initialize') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { protocolVersion: '2025-06-18', serverInfo: { name: 'mock' }, capabilities: { tools: {} } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-ok' } },
+        );
+      }
+      if (msg.method === 'tools/list') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { tools: [{ name: 'vault_list' }, { name: 'folder_create' }, { name: 'capabilities_list' }] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+    }
     return new Response('{}', { status: 404 });
   };
 
@@ -260,7 +317,24 @@ describe('environment preflight', () => {
     assert.equal(report.status, 'pass');
     assert.equal(report.ignis.root.reachable, true);
     assert.equal(report.ignis.vaults.qaVaultPresent, true);
+    assert.equal(report.ignis.mcp.ok, true);
+    assert.equal(report.ignis.mcp.toolCount, 3);
+    assert.equal(report.ignis.mcp.sessionIdReturned, true);
     assert.ok(!JSON.stringify(report).includes(KEY), 'preflight output must not contain the API key');
+  });
+
+  it('blocks when the MCP endpoint fails after Ignis itself is reachable', async () => {
+    const report = await runPreflight({
+      env: fakeEnv,
+      fetchImpl: async (url, init = {}) => {
+        if (url.endsWith(`${BASE_PATH}/mcp/`)) return new Response('nope', { status: 404 });
+        return okFetch(url, init);
+      },
+      probeMultica: false,
+    });
+    assert.equal(report.ready, false);
+    assert.equal(report.ignis.mcp.ok, false);
+    assert.ok(report.blockers.some((b) => b.includes('MCP endpoint failed')));
   });
 
   it('blocks when Ignis is unreachable', async () => {
@@ -297,5 +371,220 @@ describe('environment preflight', () => {
     const report = await runPreflight({ env: {}, fetchImpl: okFetch, probeMultica: false });
     assert.equal(report.ready, false);
     assert.ok(report.blockers.some((b) => b.includes('missing env')));
+  });
+});
+
+describe('local QA env file (IGNIS_QA_ENV_FILE)', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ignis-qa-env-test-'));
+  const jsonFile = path.join(tmpDir, 'qa-env.json');
+  const dotenvFile = path.join(tmpDir, 'qa-env.env');
+  fs.writeFileSync(
+    jsonFile,
+    JSON.stringify({ IGNIS_ORIGIN: 'http://localhost:8099/', IGNIS_API_KEY: KEY, IGNIS_QA_VAULT: 'ignis-qa-vault' }),
+  );
+  fs.writeFileSync(
+    dotenvFile,
+    [
+      '# QA env',
+      'IGNIS_ORIGIN=' + 'http://127.0.0.1:8099',
+      'export IGNIS_API_KEY="' + KEY + '"',
+      "IGNIS_QA_VAULT='ignis-qa-vault'",
+      'UNRELATED=ignored',
+    ].join('\n'),
+  );
+
+  it('parses JSON and dotenv QA env files', () => {
+    assert.deepEqual(parseQaEnvText(fs.readFileSync(jsonFile, 'utf8')), {
+      IGNIS_ORIGIN: 'http://localhost:8099/',
+      IGNIS_API_KEY: KEY,
+      IGNIS_QA_VAULT: 'ignis-qa-vault',
+    });
+    assert.deepEqual(parseQaEnvText(fs.readFileSync(dotenvFile, 'utf8')), {
+      IGNIS_ORIGIN: 'http://127.0.0.1:8099',
+      IGNIS_API_KEY: KEY,
+      IGNIS_QA_VAULT: 'ignis-qa-vault',
+    });
+    assert.throws(() => parseQaEnvText('{oops', 'x'), /not valid JSON/);
+  });
+
+  it('loads all three values from the QA env file and records sources', () => {
+    const loaded = loadRuntimeConfig({ [ENV_NAMES.envFile]: jsonFile });
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.config.origin, 'http://localhost:8099');
+    assert.equal(loaded.config.qaVault, 'ignis-qa-vault');
+    assert.deepEqual(loaded.sources, { origin: 'env-file', apiKey: 'env-file', qaVault: 'env-file' });
+    const loaded2 = loadRuntimeConfig({ [ENV_NAMES.envFile]: dotenvFile });
+    assert.equal(loaded2.ok, true);
+    assert.equal(loaded2.config.origin, 'http://127.0.0.1:8099');
+  });
+
+  it('lets explicit process env override the file', () => {
+    const loaded = loadRuntimeConfig({
+      [ENV_NAMES.envFile]: jsonFile,
+      IGNIS_QA_VAULT: 'ignis-qa-vault-2',
+    });
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.config.qaVault, 'ignis-qa-vault-2');
+    assert.equal(loaded.sources.qaVault, 'process-env');
+    assert.equal(loaded.sources.origin, 'env-file');
+  });
+
+  it('refuses a QA env file inside the repository and a missing file', () => {
+    const inside = loadRuntimeConfig({ [ENV_NAMES.envFile]: 'tests/acceptance/README.md' }, { repoRoot: REPO_ROOT, cwd: REPO_ROOT });
+    assert.equal(inside.ok, false);
+    assert.ok(inside.errors.some((e) => e.includes('must live outside the repository')));
+    const missing = loadRuntimeConfig({ [ENV_NAMES.envFile]: path.join(tmpDir, 'nope.env') });
+    assert.equal(missing.ok, false);
+    assert.ok(missing.errors.some((e) => e.includes('not found')));
+  });
+
+  it('never echoes the API key in errors', () => {
+    const badFile = path.join(tmpDir, 'bad-vault.json');
+    fs.writeFileSync(badFile, JSON.stringify({ IGNIS_ORIGIN: 'http://localhost:1', IGNIS_API_KEY: KEY, IGNIS_QA_VAULT: 'Personal' }));
+    const loaded = loadRuntimeConfig({ [ENV_NAMES.envFile]: badFile });
+    assert.equal(loaded.ok, false);
+    assert.equal(loaded.config, null);
+    assert.ok(!JSON.stringify(loaded.errors).includes(KEY));
+    assert.ok(!JSON.stringify(loaded.missing).includes(KEY));
+  });
+});
+
+describe('AC-E5 direct MCP session (runE5)', () => {
+  let mock;
+  before(async () => {
+    mock = await startMock();
+  });
+  after(async () => {
+    await new Promise((resolve) => mock.server.close(resolve));
+  });
+
+  it('blocks with a reason when no QA env is configured', async () => {
+    const report = await runE5({ env: {} });
+    assert.equal(report.status, 'blocked');
+    assert.ok(report.blockers.some((b) => b.includes('IGNIS_ORIGIN')));
+    assert.equal(report.directMcp.ok, false);
+  });
+
+  it('initializes, lists tools, and calls tools over the real MCP endpoint shape', async () => {
+    const env = { IGNIS_ORIGIN: mock.origin, IGNIS_API_KEY: KEY, IGNIS_QA_VAULT: 'ignis-qa-vault' };
+    const report = await runE5({ env });
+    assert.equal(report.status, 'pass', JSON.stringify(report, null, 2));
+    assert.equal(report.directMcp.ok, true);
+    assert.equal(report.directMcp.protocolVersion, '2025-06-18');
+    assert.equal(report.directMcp.sessionIdReturned, true);
+    assert.equal(report.directMcp.toolCount, 5);
+    assert.deepEqual(report.directMcp.bannedToolsPresent, []);
+    assert.deepEqual(
+      report.directMcp.toolsCall.map((c) => [c.name, c.ok, c.requestId]),
+      [
+        ['capabilities_list', true, 'req-cap-1'],
+        ['vault_list', true, 'req-tool-1'],
+      ],
+    );
+  });
+
+  it('never leaks the API key into the report', async () => {
+    const env = { IGNIS_ORIGIN: mock.origin, IGNIS_API_KEY: KEY, IGNIS_QA_VAULT: 'ignis-qa-vault' };
+    const report = await runE5({ env });
+    assert.ok(!JSON.stringify(report).includes(KEY));
+    assert.equal(report.env.apiKey, maskSecret(KEY));
+  });
+});
+
+describe('AC-E5 agent self-attach (agentMcpSelfTest)', () => {
+  const config = { origin: 'http://127.0.0.1:9', apiKey: KEY, qaVault: 'ignis-qa-vault' };
+  const env = { MULTICA_AGENT_ID: 'agent-self', MULTICA_CLI_PATH: 'multica' };
+
+  it('builds the literal-key MCP entry shape', () => {
+    const cfg = buildMcpConfig(config);
+    assert.deepEqual(cfg.mcpServers.ignis, {
+      type: 'http',
+      url: 'http://127.0.0.1:9/api/ext/local-rest-api/mcp/',
+      headers: { Authorization: `Bearer ${KEY}`, 'X-Ignis-Vault': 'ignis-qa-vault' },
+    });
+  });
+
+  it('records platform permission denial (403) without throwing or leaking the key', () => {
+    const calls = [];
+    const out = agentMcpSelfTest(config, {
+      env,
+      cliRunner: (args) => {
+        calls.push(args.slice(0, 3).join(' '));
+        return { exitCode: 1, stdout: '', stderr: `Error: 403 forbidden for ${KEY}` };
+      },
+    });
+    assert.equal(out.status, 'blocked-platform');
+    assert.equal(out.attached, false);
+    assert.equal(out.cleared, false);
+    assert.match(out.error, /403/);
+    assert.ok(!JSON.stringify(out).includes(KEY));
+    assert.equal(calls.length, 1);
+  });
+
+  it('attaches, verifies a real runtime call, and always clears the config', () => {
+    let storedConfig = null;
+    let attachFileContent = null;
+    let attachFilePath = null;
+    const calls = [];
+    const cliRunner = (args) => {
+      calls.push(args.join(' '));
+      if (args[1] === 'update' && args.includes('--mcp-config-file')) {
+        attachFilePath = args[args.indexOf('--mcp-config-file') + 1];
+        attachFileContent = fs.readFileSync(attachFilePath, 'utf8');
+        storedConfig = { redacted: true };
+        return { exitCode: 0, stdout: '{"ok":true}', stderr: '' };
+      }
+      if (args[1] === 'update' && args.includes('--mcp-config')) {
+        assert.equal(args[args.indexOf('--mcp-config') + 1], 'null');
+        storedConfig = null;
+        return { exitCode: 0, stdout: '{"ok":true}', stderr: '' };
+      }
+      if (args[1] === 'get') {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify(storedConfig ? { mcp_config_redacted: true, mcp_config: '****' } : { mcp_config: null }),
+          stderr: '',
+        };
+      }
+      return { exitCode: 1, stdout: '', stderr: 'unexpected' };
+    };
+    const claudeRunner = (args) => {
+      assert.ok(args.includes('--strict-mcp-config'));
+      assert.equal(args[args.indexOf('--mcp-config') + 1], attachFilePath);
+      return { exitCode: 0, stdout: 'called mcp__ignis__vault_list -> {"files": []}', stderr: '' };
+    };
+    const out = agentMcpSelfTest(config, { env, cliRunner, claudeRunner });
+    assert.equal(out.status, 'pass', JSON.stringify(out, null, 2));
+    assert.equal(out.attached, true);
+    assert.equal(out.storedConfigVisible, true);
+    assert.equal(out.realAgentRun.ok, true);
+    assert.equal(out.cleared, true);
+    assert.equal(out.verifiedCleared, true);
+    assert.ok(attachFileContent.includes(KEY), 'attach file carries the literal QA key for Multica storage');
+    assert.ok(!attachFileContent.includes('${IGNIS_API_KEY}'), 'no template placeholder in the attach file');
+    assert.equal(fs.existsSync(attachFilePath), false, 'temp MCP config removed after the test');
+    assert.equal(calls.filter((c) => c.includes('--mcp-config null')).length, 1);
+  });
+
+  it('marks the run partial when the real agent runtime call fails, and still clears', () => {
+    let cleared = false;
+    const cliRunner = (args) => {
+      if (args[1] === 'update' && args.includes('--mcp-config-file')) return { exitCode: 0, stdout: '{}', stderr: '' };
+      if (args[1] === 'update' && args.includes('--mcp-config')) {
+        cleared = true;
+        return { exitCode: 0, stdout: '{}', stderr: '' };
+      }
+      if (args[1] === 'get') return { exitCode: 0, stdout: '{"mcp_config":null}', stderr: '' };
+      return { exitCode: 1, stdout: '', stderr: 'unexpected' };
+    };
+    const out = agentMcpSelfTest(config, {
+      env,
+      cliRunner,
+      claudeRunner: () => ({ exitCode: 1, stdout: '', stderr: 'tool not permitted' }),
+    });
+    assert.equal(out.status, 'partial');
+    assert.equal(out.realAgentRun.ok, false);
+    assert.equal(cleared, true);
+    assert.equal(out.cleared, true);
   });
 });
