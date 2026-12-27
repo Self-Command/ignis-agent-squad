@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "template_profile": "nightshift",
+  "template_version": "1.0.0",
+  "repo": "Self-Command/ignis-agent-squad",
+  "repo_url": "https://github.com/Self-Command/ignis-agent-squad",
+  "project_id": "c5fc65e2-331b-4fe3-b386-d81bfe8ce6af",
+  "initialized_at": "2026-12-27T10:01:52Z",
+  "managed_files": [
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE/bug_report.md",
+    ".github/ISSUE_TEMPLATE/feature_request.md",
+    ".github/pull_request_template.md",
+    ".github/workflows/ci-failure-alert.yml",
+    ".github/workflows/pr-title-lint.yml",
+    "CLAUDE.md",
+    "docs/adrs/README.md",
+    "docs/product/README.md",
+    "docs/rfcs/README.md"
+  ]
+}
