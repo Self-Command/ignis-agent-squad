@@ -14,9 +14,9 @@
 ## 0. This repository
 
 - **What this is:** `Self-Command/ignis-agent-squad` - Generic Multica agent squad that operates a user's self-hosted Ignis (Obsidian web) instance through the obsidian-ignis-rest-api plugin; built on research and reuse of Nystik-gh/ignis, Sxin0v0/obsidian-ignis-rest-api, and multica-ai/multica.
-- **Build / run:** `Not defined yet` | **Test:** `Not defined yet` | **Lint:** `Not defined yet`
-- **Layout:** Top level: README.md
-- **Gotchas:** Follow the repository README and CI. Update this section with verified commands and non-obvious traps as the repository evolves. Do not invent commands that have not been verified.
+- **Build / run:** `Not defined yet`（插件 fork 待 DEV-152） | **Test:** `node --test`（仓库根；验收套件 57 项，见 `tests/acceptance/README.md`）· 静态门 `node tests/acceptance/run-static.mjs` · 环境预检 `node tests/acceptance/runtime/preflight.mjs` | **Lint:** `Not defined yet`
+- **Layout:** Top level: `README.md`, `docs/`（`product/`、`architecture/`、`api/`、`adrs/`、`rfcs/`、`qa/`）, `tests/acceptance/`
+- **Gotchas:** Node 24 的 `node --test tests/acceptance/`（目录参数）会报 `MODULE_NOT_FOUND`——用无参数 `node --test` 或带引号的 glob。验收矩阵由 `node tests/acceptance/generate-matrix.mjs` 生成（`matrix.test.mjs` 防漂移）；报告 `docs/qa/acceptance-report.md` 的 pass/fail 行必须有带日期证据。破坏性验收只允许 `ignis-qa` 前缀的专用 vault（`IGNIS_QA_VAULT`）；运行时环境（`IGNIS_ORIGIN`/`IGNIS_API_KEY`/`IGNIS_QA_VAULT`、workspace MCP `ignis`）截至 2026-12-27 未配置，`preflight.mjs` 报 blocked。
 - **Mention markdown** (copy from the @-picker - only the leader receives a roster, so these are the two handles every member holds): the squad `[@NIGHTSHIFT](mention://squad/2683a00b-ce8a-47cc-8693-3c8876de11ac)` | the Operator `[@hualuo9700](mention://member/7f21c936-e2ff-4f1f-8477-136a4edbed73)`
 
 ## 1. Who we are
