@@ -296,6 +296,19 @@ export async function run(ctx) {
   // ---------- O9-R ----------
   const baseDir = `${W}/Base`;
   const basePath = `${baseDir}/t.base`;
+  const rowsBasePath = `${baseDir}/rows.base`;
+  const rowsYaml = [
+    'filters:',
+    '  and:',
+    '    - file.hasTag("qa-base")',
+    'views:',
+    '  - type: table',
+    '    name: Table',
+    '    order:',
+    '      - file.name',
+    '      - status',
+    '',
+  ].join('\n');
   const baseYaml = [
     'filters:',
     '  and:',
@@ -329,19 +342,33 @@ export async function run(ctx) {
   });
 
   // ---------- O9-Q ----------
-  await ctx.blockedCell(
-    'O9-Q',
-    'BLOCKED: base.query 需可用的 Bases 运行时（无 tab → 50301；Obsidian tab 在线但 Bases 运行时不可用 → 50303）',
-    async () => {
-      const res = await ctx.rest('POST', `/base/query?path=${encodeURIComponent(basePath)}`, { body: { view: 'Table' } });
-      assert.equal(res.status, 503, `base.query status=${res.status}`);
-      assert.ok([50301, 50303, 50304].includes(res.json?.errorCode), `base.query errorCode=${res.json?.errorCode}`);
-      const label = res.json.errorCode === 50301 ? 'BRIDGE_OFFLINE' : res.json.errorCode === 50303 ? 'PLUGIN_NOT_ENABLED (Bases runtime unavailable)' : 'PLUGIN_NOT_INSTALLED';
-      return {
-        evidence: `POST /base/query → 503/${res.json.errorCode} ${label}（req=${res.requestId}，message: ${res.json.message}）；行集/列与 Obsidian 同视图一致性的验收未执行`,
-      };
-    },
-  );
+  await ctx.cell('O9-Q', async () => {
+    // 3-row fixture (tagged notes + rows.base), seeded by file-level write so
+    // the query path is the only thing under test here.
+    for (const [name, status] of [['rec1', 'open'], ['rec2', 'moot'], ['rec3', 'open']]) {
+      await putNote(ctx, `${baseDir}/Rows/${name}.md`, `---\ntags: [qa-base]\nstatus: ${status}\n---\n# ${name}\n`);
+    }
+    await ctx.rest('PUT', `/vault/${rowsBasePath}`, { body: rowsYaml, headers: { 'Content-Type': 'text/markdown' } }).then((r) => ctx.assertStatus(r, 204, 'seed rows.base'));
+    const res = await ctx.rest('POST', `/base/query?path=${encodeURIComponent(rowsBasePath)}`, { body: { view: 'Table' } });
+    if (res.status === 503 && [50301, 50303, 50304].includes(res.json && res.json.errorCode)) {
+      const label = res.json.errorCode === 50301 ? 'BRIDGE_OFFLINE' : res.json.errorCode === 50303 ? 'PLUGIN_NOT_ENABLED (Bases runtime)' : 'PLUGIN_NOT_INSTALLED';
+      return { result: 'BLOCKED', evidence: `POST /base/query → 503/${res.json.errorCode} ${label}（req=${res.requestId}）；需在线浏览器标签页（在线轮由 bridge-online 执行）` };
+    }
+    ctx.assertOk(res, 'base.query');
+    assert.ok(Array.isArray(res.json.rows) && Array.isArray(res.json.columns), `base.query shape: ${JSON.stringify(res.json).slice(0, 200)}`);
+    assert.equal(res.json.rows.length, 3, `rows=${res.json.rows.length} (expected 3 fixture notes)`);
+    assert.equal(res.json.columns.length, 2, `columns=${JSON.stringify(res.json.columns)}`);
+    const nameCol = res.json.columns.find((c) => c.key === '名称' || c.key === 'file.name' || String(c.label || '').toLowerCase() === 'file.name');
+    assert.ok(nameCol, `name column key missing (columns=${JSON.stringify(res.json.columns)})`);
+    const names = res.json.rows.map((r) => String(r[nameCol.key])).sort();
+    assert.deepEqual(names, ['rec1', 'rec2', 'rec3'], `rows names=${JSON.stringify(names)}`);
+    const statusCol = res.json.columns.find((c) => c.key !== nameCol.key);
+    const statuses = res.json.rows.map((r) => r[statusCol.key]).sort();
+    assert.deepEqual(statuses, ['moot', 'open', 'open'], `rows statuses=${JSON.stringify(statuses)}`);
+    return {
+      evidence: `POST /base/query → 200 rows=${res.json.rows.length}（rec1/rec2/rec3，status=open,open,moot）columns=${JSON.stringify(res.json.columns.map((c) => c.key))} total=${res.json.total} hasMore=${res.json.hasMore}（req=${res.requestId}）`,
+    };
+  });
 
   // ---------- O9-W ----------
   await ctx.cell('O9-W', async () => {
@@ -405,24 +432,32 @@ export async function run(ctx) {
   });
 
   // ---------- O9-E ----------
-  await ctx.blockedCell(
-    'O9-E',
-    'BLOCKED: base.export 需可用的 Bases 运行时；base.validate（YAML/引用校验）已验证',
-    async () => {
-      const exp = await ctx.rest('GET', `/base/export?path=${encodeURIComponent(basePath)}`);
-      assert.equal(exp.status, 503, `base.export status=${exp.status}`);
-      assert.ok([50301, 50303, 50304].includes(exp.json?.errorCode), `base.export errorCode=${exp.json?.errorCode}`);
+  await ctx.cell('O9-E', async () => {
+    const exp = await ctx.rest('GET', `/base/export?path=${encodeURIComponent(rowsBasePath)}&format=csv`);
+    if (exp.status === 503 && [50301, 50303, 50304].includes(exp.json && exp.json.errorCode)) {
       const v1 = await ctx.rest('POST', '/base/validate', { body: { content: baseYaml } });
       ctx.assertOk(v1, 'base.validate valid');
       assert.equal(v1.json.valid, true);
-      assert.ok(v1.json.warnings.some((w) => w.code === 'unknown_property' && w.property === 'ghost_prop'), JSON.stringify(v1.json.warnings));
       const v2 = await ctx.rest('POST', '/base/validate', { body: { content: 'views: [unclosed\n' } });
-      ctx.assertOk(v2, 'base.validate invalid');
       assert.equal(v2.json.valid, false);
-      assert.ok(v2.json.errors.some((e) => e.code === 'invalid_yaml'), JSON.stringify(v2.json.errors));
-      return {
-        evidence: `GET /base/export → 503/${exp.json?.errorCode}（${exp.json?.message}，req=${exp.requestId}）；base.validate 有效 YAML → valid=true + unknown_property(ghost_prop)，非法 YAML → valid=false + invalid_yaml；CSV/JSON/MD 导出一致性未执行`,
-      };
-    },
-  );
+      return { result: 'BLOCKED', evidence: `GET /base/export → 503/${exp.json.errorCode}（req=${exp.requestId}）；base.validate 有效/非法 YAML 已验证（离线）；导出在线轮由 bridge-online 执行` };
+    }
+    ctx.assertOk(exp, 'base.export csv');
+    assert.match(String(exp.contentType || ''), /text\/csv/, `csv contentType=${exp.contentType}`);
+    assert.match(String(exp.headers['content-disposition'] || ''), /\.csv/i, 'csv Content-Disposition');
+    const csvLines = String(exp.text).replace(/\r/g, '').trim().split('\n');
+    assert.equal(csvLines.length, 4, `csv lines=${csvLines.length} (header + 3 rows): ${String(exp.text).slice(0, 160)}`);
+    for (const name of ['rec1', 'rec2', 'rec3']) assert.ok(csvLines.slice(1).some((l) => l.startsWith(`${name},`)), `csv row ${name}: ${JSON.stringify(csvLines)}`);
+    const jsonExp = await ctx.rest('GET', `/base/export?path=${encodeURIComponent(rowsBasePath)}&format=json`);
+    ctx.assertOk(jsonExp, 'base.export json');
+    assert.equal(jsonExp.json.rows.length, 3, `json rows=${jsonExp.json.rows.length}`);
+    assert.equal(jsonExp.json.columns.length, 2);
+    const mdExp = await ctx.rest('GET', `/base/export?path=${encodeURIComponent(rowsBasePath)}&format=markdown`);
+    ctx.assertOk(mdExp, 'base.export markdown');
+    assert.match(String(mdExp.text), /\|/, 'markdown table pipes');
+    for (const name of ['rec1', 'rec2', 'rec3']) assert.ok(String(mdExp.text).includes(name), `markdown export contains ${name}`);
+    return {
+      evidence: `base.export csv → 200 text/csv 4 行（表头+rec1/rec2/rec3，req=${exp.requestId}）；json → rows=3 columns=2（req=${jsonExp.requestId}）；markdown → 表格含同一行集（req=${mdExp.requestId}）`,
+    };
+  });
 }

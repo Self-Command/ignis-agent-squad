@@ -86,7 +86,10 @@ export async function run(ctx) {
     assert.equal(fm.json, 'B');
     const marker = await ctx.rest('GET', `/vault/${bPath}/heading/Heading%20B`, { headers: { 'Target-Scope': 'marker' } });
     ctx.assertOk(marker, 'marker scope');
-    assert.equal(marker.text, '# Heading B', `REST Target-Scope: marker 未生效：返回与 content 相同（${JSON.stringify(marker.text).slice(0, 120)}，req=${marker.requestId}）；MCP vault_read scope=marker 正常`);
+    assert.equal(marker.text.trim(), 'Heading B', `REST Target-Scope: marker 期望标题文本 \"Heading B\"（与 MCP scope=marker 一致），got ${JSON.stringify(marker.text)}（req=${marker.requestId}）`);
+    const markerAndContent = await ctx.rest('GET', `/vault/${bPath}/heading/Heading%20B`, { headers: { 'Target-Scope': 'markerAndContent' } });
+    ctx.assertOk(markerAndContent, 'markerAndContent scope');
+    assert.ok(markerAndContent.text.includes('Heading B') && markerAndContent.text.includes('second para') && markerAndContent.text.length > marker.text.length, `markerAndContent: ${JSON.stringify(markerAndContent.text).slice(0, 160)}`);
     // 5) MCP vault_read (metadata + target)
     const mcpMeta = await ctx.mcp('vault_read', { path: bPath });
     assert.equal(mcpMeta.isError, false);
@@ -99,7 +102,7 @@ export async function run(ctx) {
     const missing = await ctx.rest('GET', `/vault/${dir}/missing.md`);
     ctx.assertError(missing, 404, 40400, 'missing note');
     return {
-      evidence: `raw/metadata/document-map/heading+block+frontmatter（含 Target-Scope marker）/MCP vault_read 均符合（req=${meta.requestId}）；B.backlinks=[A,C]、A.links=[B]、Broken.unresolvedLinks 含断链；缺失 → 404/40400`,
+      evidence: `raw/metadata/document-map/heading+block+frontmatter（Target-Scope content/marker=Heading B/markerAndContent）/MCP vault_read 均符合（req=${meta.requestId}）；B.backlinks=[A,C]、A.links=[B]、Broken.unresolvedLinks 含断链；缺失 → 404/40400`,
     };
   });
 

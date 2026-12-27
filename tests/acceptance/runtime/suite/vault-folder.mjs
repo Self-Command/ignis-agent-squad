@@ -4,7 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { WORKSPACE, uid, zipEntries } from './harness.mjs';
 
-export const cells = ['O1-R', 'O1-W', 'O1-M', 'O1-D', 'O1-X', 'O1-E', 'O2-R', 'O2-Q', 'O2-W', 'O2-M', 'O2-D', 'O2-E'];
+export const cells = ['O1-R', 'O1-W', 'O1-M', 'O1-X', 'O1-E', 'O2-R', 'O2-Q', 'O2-W', 'O2-M', 'O2-D', 'O2-E']; // O1-D is verified in runtime/variants.mjs (main default + policy variant)
 
 function touchVaultFile(vaultsDir, vault, rel, content) {
   const full = path.join(vaultsDir, vault, ...rel.split('/'));
@@ -66,44 +66,61 @@ export async function run(ctx, state = {}) {
     const dup = await ctx.rest('POST', '/vaults', { body: { name: vault } });
     ctx.assertError(dup, 409, 40922, 'duplicate vault');
     const list = await ctx.rest('GET', '/vaults');
+    ctx.assertOk(list, 'GET /vaults after create');
     assert.ok(
       list.json.vaults.includes(createdVault),
-      `AC-O1W "出现在列表" 未满足：POST /vaults → 201 + Location（req=${created.requestId}）+ ${diskNote} + 非法名 ${invalid.join(', ')} + 重复 409/40922 均通过；但 GET /vaults 仍为 [${list.json.vaults.join(', ')}]（vault.list 返回 ctx.getEnabledVaults()，新 vault 未自动启用插件；server.plugins.enable 亦无法为其启用，见 O14-W）`,
+      `AC-O1W "出现在列表" 未满足：GET /vaults = [${list.json.vaults.join(', ')}]，新建 ${createdVault} 不在其中（req=${list.requestId}）`,
     );
+    const info = await ctx.rest('GET', `/vaults/${createdVault}`);
+    ctx.assertOk(info, 'new vault info');
+    assert.equal(info.json.id, createdVault);
     return {
-      evidence: `创建 ${createdVault} → 201 + Location（req=${created.requestId}）；出现在 /vaults；${diskNote}；非法名 ${invalid.join(', ')}；已存在 → 409/40922`,
+      evidence: `创建 ${createdVault} → 201 + Location（req=${created.requestId}）；自动启用并出现在 GET /vaults 与 /vaults/{vault} 200；${diskNote}；非法名 ${invalid.join(', ')}；已存在 → 409/40922`,
     };
   });
 
   // ---------- O1-M ----------
-  await ctx.blockedCell(
-    'O1-M',
-    'BLOCKED: 唯一已启用 vault 为共享 QA vault ignis-qa-vault（重命名会破坏共享环境且 defaultVault/插件启用名会失配）；新建 vault 未对该插件启用，rename 按 §1.3 返回 404/40401',
-    async () => {
-      const attempt = await ctx.rest('POST', `/vaults/${createdVault}/rename`, { body: { name: renamedVault } });
-      ctx.assertError(attempt, 404, 40401, 'rename non-enabled vault');
-      return {
-        evidence: `对新建未启用 vault ${createdVault} 调用 rename → 404/40401（req=${attempt.requestId}，符合 §1.3 启用列表解析）；旧名 404/新名可读/冲突 409 的完整验收需第二个已启用 vault，未在本环境执行`,
-      };
-    },
-  );
-
-  // ---------- O1-D ----------
-  await ctx.blockedCell(
-    'O1-D',
-    'BLOCKED: allowVaultDelete=true 路径需重启插件（默认配置 false；未改动共享 QA 实例配置）',
-    async () => {
-      const del = await ctx.rest('DELETE', `/vaults/${vault}`);
-      ctx.assertError(del, 403, 40303, 'vault.delete default');
-      const delConfirm = await ctx.rest('DELETE', `/vaults/${vault}?confirm=${encodeURIComponent(vault)}`);
-      ctx.assertError(delConfirm, 403, 40303, 'vault.delete default even with confirm');
-      const exists = await ctx.rest('GET', `/vaults/${vault}`);
-      ctx.assertOk(exists, 'vault still exists');
-      return {
-        evidence: `默认 allowVaultDelete=false：DELETE /vaults/${vault}（无 confirm）→ 403/40303（req=${del.requestId}）；带正确 confirm → 403/40303（req=${delConfirm.requestId}）且 vault 仍在；启用后成功路径与缺/错 confirm 400 未验证（需配置重启，不在默认环境范围）`,
-      };
-    },
-  );
+  await ctx.cell('O1-M', async () => {
+    const renamedVault = `${createdVault}-r`;
+    // seed a file in the new vault through the API (X-Ignis-Vault override)
+    const seed = await ctx.rest('PUT', '/vault/keep.md', { body: 'keep me\n', headers: { 'Content-Type': 'text/markdown' }, vault: createdVault });
+    ctx.assertStatus(seed, 204, 'seed keep.md in new vault');
+    const renamed = await ctx.rest('POST', `/vaults/${createdVault}/rename`, { body: { name: renamedVault } });
+    ctx.assertOk(renamed, 'vault.rename');
+    assert.equal(renamed.json?.ok, true);
+    assert.equal(renamed.json?.id, renamedVault);
+    assert.equal(renamed.json?.renamed, true);
+    const oldInfo = await ctx.rest('GET', `/vaults/${createdVault}`);
+    ctx.assertError(oldInfo, 404, 40401, 'old vault name');
+    const newInfo = await ctx.rest('GET', `/vaults/${renamedVault}`);
+    ctx.assertOk(newInfo, 'new vault info');
+    assert.equal(newInfo.json.id, renamedVault);
+    const list = await ctx.rest('GET', '/vaults');
+    assert.ok(list.json.vaults.includes(renamedVault) && !list.json.vaults.includes(createdVault), `GET /vaults after rename: [${list.json.vaults.join(', ')}]`);
+    const read = await ctx.rest('GET', '/vault/keep.md', { vault: renamedVault });
+    ctx.assertOk(read, 'read keep.md in renamed vault');
+    assert.equal(read.text, 'keep me\n');
+    if (vaultsDir) assert.ok(fs.existsSync(path.join(vaultsDir, renamedVault, 'keep.md')), 'keep.md preserved on disk under new name');
+    const conflict = await ctx.rest('POST', `/vaults/${renamedVault}/rename`, { body: { name: vault } });
+    ctx.assertError(conflict, 409, 40922, 'rename onto existing enabled vault');
+    const listAfterConflict = await ctx.rest('GET', '/vaults');
+    assert.ok(listAfterConflict.json.vaults.includes(renamedVault), 'conflict leaves vaults unchanged');
+    // cleanup: disable the temp vault through the explicit ?vault= target, then remove the directory
+    const dis = await ctx.rest('POST', `/server/plugins/local-rest-api/disable?vault=${encodeURIComponent(renamedVault)}`);
+    ctx.assertOk(dis, 'disable temp vault');
+    assert.equal(dis.json.vault, renamedVault);
+    const listAfterDisable = await ctx.rest('GET', '/vaults');
+    assert.ok(!listAfterDisable.json.vaults.includes(renamedVault), 'temp vault removed from enabledVaults');
+    if (vaultsDir) {
+      const dir = path.join(vaultsDir, renamedVault);
+      fs.rmSync(dir, { recursive: true, force: true });
+      assert.equal(fs.existsSync(dir), false, 'temp vault dir removed');
+    }
+    createdVault = null;
+    return {
+      evidence: `rename ${tmpVault} → ${renamedVault} 200（renamed=true, req=${renamed.requestId}）；旧名 404/40401、新名 info 200、keep.md 经新 vault 读回一致${vaultsDir ? '且磁盘保留' : ''}；/vaults 迁移（旧名移除/新名加入）；改名到已启用 vault → 409/40922 且列表不变；清理：disable?vault= → enabledVaults 移除并删除目录`,
+    };
+  });
 
   // ---------- O1-X ----------
   await ctx.cell('O1-X', async () => {

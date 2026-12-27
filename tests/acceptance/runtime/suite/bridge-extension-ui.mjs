@@ -136,60 +136,121 @@ export async function run(ctx) {
   });
 
   // ---------- O13-R ----------
-  await ctx.blockedCell(
-    'O13-R',
-    'BLOCKED: 测试扩展未注册（扩展须由来源插件经 companion getPublicApi 注册；QA vault 未安装测试扩展插件）',
-    async () => {
-      const ext = await ctx.rest('GET', '/extensions');
-      ctx.assertOk(ext, 'extension.list');
-      assert.ok(Array.isArray(ext.json.extensions));
-      assert.equal(ext.json.extensions.length, 0, 'no extensions registered');
-      const root = await ctx.rest('GET', '/');
-      ctx.assertOk(root, 'authenticated root status');
-      assert.ok(Array.isArray(root.json.apiExtensions), `apiExtensions=${JSON.stringify(root.json.apiExtensions)}`);
+  await ctx.cell('O13-R', async () => {
+    const ext = await ctx.rest('GET', '/extensions');
+    ctx.assertOk(ext, 'extension.list');
+    assert.ok(Array.isArray(ext.json.extensions), `extensions=${JSON.stringify(ext.json).slice(0, 200)}`);
+    const root = await ctx.rest('GET', '/');
+    ctx.assertOk(root, 'authenticated root status');
+    assert.ok(Array.isArray(root.json.apiExtensions), `apiExtensions=${JSON.stringify(root.json.apiExtensions)}`);
+    const plugins = await ctx.rest('GET', '/plugins');
+    if (isOffline(plugins)) {
+      assert.equal(ext.json.extensions.length, 0, 'extensions must be empty while the companion is offline');
+      assert.equal(root.json.apiExtensions.length, 0, 'apiExtensions must be empty while the companion is offline');
       return {
-        evidence: `GET /extensions → {extensions:[]}（req=${ext.requestId}）；已鉴权 GET / → apiExtensions=[]；测试扩展注册后列出与 plugins hasApi=true 未验证`,
+        result: 'BLOCKED',
+        evidence: `GET /extensions → {extensions:[]}（req=${ext.requestId}）、已鉴权 GET / → apiExtensions=[]；qa-test-ext 由 companion 在线注册，GET /plugins → 503/50301（req=${plugins.requestId}）；需在线浏览器标签页`,
       };
-    },
-  );
+    }
+    ctx.assertOk(plugins, 'plugin.list');
+    const entry = ext.json.extensions.find((e) => e.id === 'qa-test-ext');
+    assert.ok(entry, `GET /extensions 未含 qa-test-ext：${JSON.stringify(ext.json.extensions).slice(0, 240)}`);
+    assert.equal(entry.name, 'QA Test Extension');
+    assert.equal(entry.vaultId, ctx.config.qaVault);
+    assert.ok(
+      Array.isArray(entry.routes) && entry.routes.some((r) => r.path === '/qa-test-ext/echo' && String(r.method).toLowerCase() === 'get'),
+      `routes=${JSON.stringify(entry.routes)}`,
+    );
+    assert.deepEqual([...entry.mcpTools].sort(), ['ext_qa_echo', 'ext_qa_mutate']);
+    assert.ok(root.json.apiExtensions.some((e) => e.id === 'qa-test-ext'), `apiExtensions=${JSON.stringify(root.json.apiExtensions).slice(0, 240)}`);
+    const plugin = plugins.json.items.find((p) => p.id === 'qa-test-ext');
+    assert.ok(plugin && plugin.enabled === true && plugin.hasApi === true, `GET /plugins qa-test-ext=${JSON.stringify(plugin)}`);
+    return {
+      evidence: `GET /extensions → qa-test-ext（routes=/qa-test-ext/echo，mcpTools=ext_qa_echo,ext_qa_mutate，req=${ext.requestId}）；已鉴权 GET / apiExtensions 含 qa-test-ext；GET /plugins → qa-test-ext enabled=true hasApi=true（req=${plugins.requestId}）`,
+    };
+  });
 
   // ---------- O13-Q ----------
-  await ctx.blockedCell(
-    'O13-Q',
-    'BLOCKED: tools/list 合并扩展工具需测试扩展注册（当前无注册扩展）',
-    async () => {
-      const listed = await ctx.client.listTools();
+  await ctx.cell('O13-Q', async () => {
+    const listed = await ctx.client.listTools();
+    const names = listed.map((t) => t.name);
+    const cap = await ctx.rest('GET', '/capabilities');
+    ctx.assertOk(cap, 'capability.list');
+    const ext = await ctx.rest('GET', '/extensions');
+    ctx.assertOk(ext, 'extension.list');
+    const plugins = await ctx.rest('GET', '/plugins');
+    if (isOffline(plugins)) {
       assert.equal(listed.length, 79, `tools/list count=${listed.length}`);
-      assert.ok(listed.some((t) => t.name === 'vault_list') && listed.some((t) => t.name === 'capabilities_list'));
-      assert.equal(listed.some((t) => /^ext_/.test(t.name)), false, 'no extension tools without registration');
+      assert.ok(names.includes('vault_list') && names.includes('capabilities_list'));
+      assert.equal(names.some((n) => /^ext_/.test(n)), false, 'no extension tools while the companion is offline');
+      assert.equal(ext.json.extensions.length, 0);
       return {
-        evidence: `MCP tools/list → 79 个内置工具（18 上游 + 61 catalog，含 vault_list/capabilities_list，无 ext_* 工具）；扩展工具合并未验证`,
+        result: 'BLOCKED',
+        evidence: `MCP tools/list → 79 个内置工具（含 vault_list/capabilities_list，无 ext_* — 离线扩展未注册，req=${plugins.requestId}）；扩展工具合并需在线浏览器标签页`,
       };
-    },
-  );
+    }
+    ctx.assertOk(plugins, 'plugin.list');
+    for (const tool of ['ext_qa_echo', 'ext_qa_mutate']) {
+      assert.ok(names.includes(tool), `tools/list 缺扩展工具 ${tool}（共 ${listed.length}）`);
+    }
+    assert.equal(listed.length, 81, `tools/list count=${listed.length}（应为 79 内置 + 2 扩展）`);
+    const reg = ext.json.extensions.find((e) => e.id === 'qa-test-ext');
+    assert.ok(reg, `extension.list 未含 qa-test-ext：${JSON.stringify(ext.json.extensions).slice(0, 200)}`);
+    const mcpCap = await ctx.mcp('capabilities_list', {});
+    assert.equal(mcpCap.isError, false);
+    assert.ok(Array.isArray(mcpCap.body.extensions) && mcpCap.body.extensions.some((e) => e.id === 'qa-test-ext'), 'MCP capabilities_list.extensions 含 qa-test-ext');
+    return {
+      evidence: `MCP tools/list → ${listed.length} 个（79 内置 + 2 扩展 ext_qa_echo/ext_qa_mutate）；extension.list 含 qa-test-ext（req=${ext.requestId}）；MCP capabilities_list.extensions 含 qa-test-ext（req=${cap.requestId}）`,
+    };
+  });
 
   // ---------- O13-X ----------
-  await ctx.blockedCell(
-    'O13-X',
-    'BLOCKED: 扩展路由/工具调用成功与 Dataview 适配器调用成功未验证（无测试扩展；QA vault 未安装 Dataview 插件）；未注册路径 404 与无 eval 表面已验证',
-    async () => {
-      const unreg = await ctx.rest('GET', '/ext/qa-not-registered');
-      ctx.assertError(unreg, 404, 40400, 'unregistered extension route');
-      const unreg2 = await ctx.rest('POST', '/extensions/does-not-exist', { body: {} });
-      ctx.assertError(unreg2, 404, 40400, 'unregistered route under extensions prefix');
-      const dv = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST' } });
+  await ctx.cell('O13-X', async () => {
+    const unreg = await ctx.rest('GET', '/ext/qa-not-registered');
+    ctx.assertError(unreg, 404, 40400, 'unregistered extension route');
+    const unreg2 = await ctx.rest('POST', '/extensions/does-not-exist', { body: {} });
+    ctx.assertError(unreg2, 404, 40400, 'unregistered route under extensions prefix');
+    const cap = await ctx.rest('GET', '/capabilities');
+    ctx.assertOk(cap, 'capability.list');
+    const surface = cap.json.coreOps.map((o) => `${o.op} ${o.mcp || ''} ${o.rest ? o.rest.path : ''}`).join(' ');
+    assert.equal(/eval|\bexec\b|\bproxy\b/i.test(surface), false, 'no eval/exec/proxy on API surface');
+    const plugins = await ctx.rest('GET', '/plugins');
+    if (isOffline(plugins)) {
+      const dv = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM ""' } });
       assert.equal(dv.status, 503, `dataview.query status=${dv.status}`);
-      assert.ok([50301, 50303, 50304].includes(dv.json?.errorCode), `dataview.errorCode=${dv.json?.errorCode}`);
-      const cap = await ctx.rest('GET', '/capabilities');
-      const adapter = cap.json.adapters.find((a) => a.id === 'dataview');
-      assert.ok(adapter && adapter.available === false && ['bridge_offline', 'plugin_not_installed', 'plugin_not_enabled'].includes(adapter.unavailableReason));
-      const surface = cap.json.coreOps.map((o) => `${o.op} ${o.mcp || ''} ${o.rest ? o.rest.path : ''}`).join(' ');
-      assert.equal(/eval|\bexec\b|\bproxy\b/i.test(surface), false, 'no eval/exec/proxy on API surface');
+      const code = dv.json && dv.json.errorCode;
+      assert.ok([50301, 50303, 50304].includes(code), `dataview.errorCode=${code}`);
       return {
-        evidence: `未注册扩展路径 → 404/40400（req=${unreg.requestId}）；dataview.query → 503/${dv.json?.errorCode}（req=${dv.requestId}）；capabilities adapters[dataview].available=false reason=${adapter.unavailableReason}；API 表面无 eval/exec/proxy`,
+        result: 'BLOCKED',
+        evidence: `未注册扩展路径 → 404/40400（req=${unreg.requestId}）；API 表面无 eval/exec/proxy；离线 dataview.query → 503/${code}（req=${dv.requestId}）；扩展路由/MCP 工具与 Dataview 成功调用需在线浏览器标签页（GET /plugins → 503/50301，req=${plugins.requestId}）`,
       };
-    },
-  );
+    }
+    ctx.assertOk(plugins, 'plugin.list');
+    const echo = await ctx.rest('GET', '/qa-test-ext/echo?msg=hello-env');
+    ctx.assertOk(echo, 'extension.route GET echo');
+    assert.equal(echo.json.ok, true);
+    assert.equal(echo.json.extension, 'qa-test-ext');
+    assert.equal(echo.json.method, 'GET');
+    assert.equal(echo.json.echo, 'hello-env');
+    assert.equal(echo.json.vault, ctx.config.qaVault);
+    const mcpEcho = await ctx.mcp('ext_qa_echo', { text: 'hello-mcp' });
+    assert.equal(mcpEcho.isError, false);
+    assert.equal(mcpEcho.body.ok, true);
+    assert.equal(mcpEcho.body.extension, 'qa-test-ext');
+    assert.equal(mcpEcho.body.echo, 'hello-mcp');
+    const mcpMutate = await ctx.mcp('ext_qa_mutate', { value: 'hello-mutate' });
+    assert.equal(mcpMutate.isError, false);
+    assert.equal(mcpMutate.body.accepted, 'hello-mutate');
+    const dv = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM ""', format: 'json' } });
+    ctx.assertOk(dv, 'dataview.query via O13-X');
+    assert.ok(
+      typeof dv.json.rowCount === 'number' || Array.isArray(dv.json.values) || Array.isArray(dv.json.rows),
+      `dataview response: ${JSON.stringify(dv.json).slice(0, 160)}`,
+    );
+    return {
+      evidence: `扩展路由 GET /qa-test-ext/echo?msg=hello-env → 200 echo=hello-env（req=${echo.requestId}）；MCP ext_qa_echo → echo=hello-mcp、ext_qa_mutate → accepted（非只读实例）；Dataview query → 200 rowCount=${dv.json.rowCount}（req=${dv.requestId}）；未注册路径 404/40400、API 表面无 eval/exec/proxy`,
+    };
+  });
 
   // ---------- O13-E ----------
   await ctx.cell('O13-E', async () => {
@@ -215,12 +276,15 @@ export async function run(ctx) {
     assert.equal(dv.id, 'dataview');
     assert.equal(dv.sourcePlugin, 'dataview');
     assert.deepEqual(dv.operations.map((o) => o.op), ['dataview.detect', 'dataview.query']);
-    assert.equal(cap.json.extensions.length, 0);
+    assert.ok(Array.isArray(cap.json.extensions));
+    for (const e of cap.json.extensions) {
+      assert.ok(typeof e.id === 'string' && typeof e.name === 'string' && Array.isArray(e.routes) && Array.isArray(e.mcpTools), `extension entry: ${JSON.stringify(e).slice(0, 200)}`);
+    }
     const mcp = await ctx.mcp('capabilities_list', {});
     assert.equal(mcp.isError, false);
     assert.equal(mcp.body.coreOps.length, 79);
     return {
-      evidence: `GET /capabilities 返回 apiVersion=1、plugin=local-rest-api、79 coreOps（op/cells/mutating/rest 字段齐全）、adapters[dataview] 含名称/来源插件/2 操作（available=${dv.available} reason=${dv.unavailableReason}）、extensions=[]（req=${cap.requestId}）；MCP capabilities_list 一致`,
+      evidence: `GET /capabilities 返回 apiVersion=1、plugin=local-rest-api、79 coreOps（op/cells/mutating/rest 字段齐全）、adapters[dataview] 含名称/来源插件/2 操作（available=${dv.available} reason=${dv.unavailableReason}）、extensions=${cap.json.extensions.length}（${cap.json.extensions.map((e) => e.id).join(',') || '无'}）（req=${cap.requestId}）；MCP capabilities_list 一致`,
     };
   });
 
@@ -228,14 +292,21 @@ export async function run(ctx) {
   await ctx.cell('O10-R', async () => {
     const res = await ctx.rest('GET', '/dataview');
     if (res.status === 200) {
-      assert.equal(res.json.installed, true);
-      assert.equal(res.json.hasApi, true);
-      return { evidence: `GET /dataview → 200 installed=${res.json.installed} enabled=${res.json.enabled} hasApi=${res.json.hasApi}（req=${res.requestId}）` };
+      assert.equal(res.json.installed, true, `installed=${res.json.installed}`);
+      assert.equal(res.json.enabled, true, `enabled=${res.json.enabled}`);
+      assert.equal(res.json.hasApi, true, `hasApi=${res.json.hasApi}`);
+      const cap = await ctx.rest('GET', '/capabilities');
+      ctx.assertOk(cap, 'capability.list');
+      const adapter = cap.json.adapters.find((a) => a.id === 'dataview');
+      assert.ok(adapter && adapter.available === true, `capabilities adapters[dataview]=${JSON.stringify(adapter)}`);
+      return {
+        evidence: `GET /dataview → 200 installed=true enabled=true hasApi=true version=${res.json.version || 'n/a'}（req=${res.requestId}）；capabilities adapters[dataview].available=true（req=${cap.requestId}）`,
+      };
     }
     const code = res.status === 503 ? res.json && res.json.errorCode : null;
     if ([50301, 50303, 50304].includes(code)) {
-      const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED（浏览器 tab 在线，QA vault 未安装 Dataview 插件）' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
-      return { result: 'BLOCKED', evidence: `GET /dataview → 503/${code} ${why}（req=${res.requestId}）；启用时 hasApi=true 分支未验证` };
+      const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
+      return { result: 'BLOCKED', evidence: `GET /dataview → 503/${code} ${why}（req=${res.requestId}）；启用时 hasApi=true 分支需在线浏览器标签页` };
     }
     ctx.assertOk(res, 'dataview.detect');
     throw new Error(`unexpected /dataview response: ${res.status} ${JSON.stringify(res.json)}`);
@@ -247,24 +318,47 @@ export async function run(ctx) {
     const code = res.status === 503 ? res.json && res.json.errorCode : null;
     if ([50301, 50303, 50304].includes(code)) {
       const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
-      return { result: 'BLOCKED', evidence: `POST /dataview/query → 503/${code} ${why}（req=${res.requestId}）；LIST/TABLE 结果验证未执行` };
+      return { result: 'BLOCKED', evidence: `POST /dataview/query → 503/${code} ${why}（req=${res.requestId}）；LIST/TABLE 结果验证需在线浏览器标签页` };
     }
-    ctx.assertOk(res, 'dataview.query');
-    assert.ok(res.json.rowCount !== undefined || Array.isArray(res.json.rows) || Array.isArray(res.json.values), JSON.stringify(res.json).slice(0, 160));
-    return { evidence: `POST /dataview/query → 200 rowCount=${res.json.rowCount}（req=${res.requestId}）` };
+    ctx.assertOk(res, 'dataview.query LIST');
+    assert.ok(
+      typeof res.json.rowCount === 'number' || Array.isArray(res.json.values) || Array.isArray(res.json.rows),
+      `LIST response: ${JSON.stringify(res.json).slice(0, 160)}`,
+    );
+    const listCount = res.json.rowCount;
+    const table = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name FROM ""', format: 'json' } });
+    ctx.assertOk(table, 'dataview.query TABLE');
+    assert.ok(Array.isArray(table.json.rows) || Array.isArray(table.json.values), `TABLE response: ${JSON.stringify(table.json).slice(0, 160)}`);
+    assert.equal(table.json.rowCount, listCount, `TABLE rowCount=${table.json.rowCount} vs LIST rowCount=${listCount}`);
+    const empty = await ctx.rest('POST', '/dataview/query', { body: { query: 'LIST FROM "NoSuchFolder-ignis-qa"', format: 'json' } });
+    ctx.assertOk(empty, 'dataview.query empty set');
+    assert.equal(empty.json.rowCount, 0, `empty query rowCount=${empty.json.rowCount}: ${JSON.stringify(empty.json).slice(0, 160)}`);
+    return {
+      evidence: `LIST FROM "" → 200 rowCount=${listCount}（req=${res.requestId}）；TABLE file.name FROM "" → 200 rowCount=${table.json.rowCount}（req=${table.requestId}）；无匹配 LIST → 200 rowCount=0 空集非错误（req=${empty.requestId}）`,
+    };
   });
 
   // ---------- O10-E ----------
   await ctx.cell('O10-E', async () => {
-    const res = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name', format: 'json' } });
+    const res = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name FROM ""', format: 'json' } });
     const code = res.status === 503 ? res.json && res.json.errorCode : null;
     if ([50301, 50303, 50304].includes(code)) {
       const why = code === 50304 ? 'PLUGIN_NOT_INSTALLED' : code === 50303 ? 'PLUGIN_NOT_ENABLED' : 'BRIDGE_OFFLINE';
-      return { result: 'BLOCKED', evidence: `POST /dataview/query（format=json）→ 503/${code} ${why}（req=${res.requestId}）；JSON/table/list 输出与 Obsidian 抽样一致未执行` };
+      return { result: 'BLOCKED', evidence: `POST /dataview/query（format=json）→ 503/${code} ${why}（req=${res.requestId}）；JSON/table 输出与 Obsidian 抽样一致需在线浏览器标签页` };
     }
-    ctx.assertOk(res, 'dataview.query format');
+    ctx.assertOk(res, 'dataview.query format=json');
     assert.equal(res.json.format, 'json');
-    return { evidence: `POST /dataview/query format=json → 200 rowCount=${res.json.rowCount}（req=${res.requestId}）` };
+    assert.ok(Array.isArray(res.json.headers) && res.json.headers.length >= 1, `headers=${JSON.stringify(res.json.headers)}`);
+    assert.ok(Array.isArray(res.json.rows), `rows missing: ${JSON.stringify(res.json).slice(0, 160)}`);
+    assert.equal(res.json.rows.length, res.json.rowCount, `rows=${res.json.rows.length} rowCount=${res.json.rowCount}`);
+    const mk = await ctx.rest('POST', '/dataview/query', { body: { query: 'TABLE file.name FROM ""', format: 'table' } });
+    ctx.assertOk(mk, 'dataview.query format=table');
+    assert.equal(mk.json.format, 'table');
+    assert.equal(mk.json.rowCount, res.json.rowCount, 'table rowCount matches json rowCount');
+    assert.match(String(mk.json.content), /\|/, 'markdown table contains pipe');
+    return {
+      evidence: `TABLE file.name FROM "" format=json → 200 headers=${JSON.stringify(res.json.headers)} rows=${res.json.rows.length} rowCount=${res.json.rowCount}（req=${res.requestId}）；format=table → 200 rowCount=${mk.json.rowCount}（req=${mk.requestId}）`,
+    };
   });
 
   // ---------- O12-R ----------
@@ -284,18 +378,27 @@ export async function run(ctx) {
   });
 
   // ---------- O12-X ----------
-  await ctx.blockedCell(
-    'O12-X',
-    'BLOCKED: 白名单内命令成功执行与 awaitingUserInteraction 需 commandAllowlist 配置（默认空，需重启插件）；白名单拒绝门已验证',
-    async () => {
-      const denied = await ctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
-      ctx.assertError(denied, 403, 40304, 'command not in allowlist');
-      assert.equal(denied.json.details && denied.json.details.commandId, 'editor:toggle-bold');
+  await ctx.cell('O12-X', async () => {
+    const denied = await ctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
+    if (isOffline(denied)) {
       return {
-        evidence: `默认空 commandAllowlist：POST /commands/editor:toggle-bold/ → 403/40304（details.commandId，req=${denied.requestId}）`,
+        result: 'BLOCKED',
+        evidence: `POST /commands/editor:toggle-bold/ → 503/50301 BRIDGE_OFFLINE（明确错误码非 500，req=${denied.requestId}）；命令执行需在线浏览器标签页：主实例空 allowlist → 403/40304；policy 变体白名单内成功 + command-palette:open → awaitingUserInteraction=true；ro 变体只读 → 40301`,
       };
-    },
-  );
+    }
+    // Main QA instance keeps the default empty commandAllowlist (fail-closed):
+    // only the rejection gate is verifiable here. Allowlisted execution + the
+    // interaction header need the policy variant (tab on 8082), read-only
+    // rejection the ro variant (tab on 8081).
+    ctx.assertError(denied, 403, 40304, 'command not in allowlist');
+    assert.equal(denied.json.details && denied.json.details.commandId, 'editor:toggle-bold');
+    const denied2 = await ctx.rest('POST', '/commands/command-palette:open/', { body: {} });
+    ctx.assertError(denied2, 403, 40304, 'command not in allowlist (command-palette:open)');
+    return {
+      result: 'BLOCKED',
+      evidence: `默认空 commandAllowlist：POST /commands/editor:toggle-bold/ 与 command-palette:open → 403/40304（details.commandId，req=${denied.requestId}/${denied2.requestId}）；白名单内成功 + awaitingUserInteraction=true 需 policy 变体在线（8082），只读拒绝需 ro 变体在线（8081）`,
+    };
+  });
 
   // ---------- O16-X ----------
   await ctx.cell('O16-X', async () => {

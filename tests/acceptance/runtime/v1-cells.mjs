@@ -12,13 +12,18 @@ import { pathToFileURL } from 'node:url';
 import { loadRuntimeConfig } from './config.mjs';
 import { createCtx, WORKSPACE } from './suite/harness.mjs';
 
-function cleanupTempVaults(vaultsDir) {
-  // Remove only vault directories created by this suite (ignis-qa-tmp-*); never touch others.
+async function cleanupTempVaults(ctx, vaultsDir) {
+  // Remove only vault directories created by this suite (ignis-qa-tmp-*): disable the
+  // plugin for the vault first (explicit ?vault= target), then delete the directory.
   if (!vaultsDir || !fs.existsSync(vaultsDir)) return;
   for (const name of fs.readdirSync(vaultsDir)) {
-    if (/^ignis-qa-tmp-/.test(name)) {
-      fs.rmSync(path.join(vaultsDir, name), { recursive: true, force: true });
+    if (!/^ignis-qa-tmp-/.test(name)) continue;
+    try {
+      await ctx.rest('POST', `/server/plugins/local-rest-api/disable?vault=${encodeURIComponent(name)}`);
+    } catch {
+      // best effort: the vault may already be disabled or the plugin reinstalled
     }
+    fs.rmSync(path.join(vaultsDir, name), { recursive: true, force: true });
   }
 }
 
@@ -29,6 +34,7 @@ const SUITES = [
   ['link-canvas-base', './suite/link-canvas-base.mjs'],
   ['plugin-server', './suite/plugin-server.mjs'],
   ['bridge-extension-ui', './suite/bridge-extension-ui.mjs'],
+  ['variants', './suite/variants.mjs'],
 ];
 // Online-only pass (run separately with an Ignis browser tab open); its
 // results override the offline BLOCKED entries for these cells.
@@ -47,7 +53,7 @@ async function cleanWorkspace(ctx) {
   }
 }
 
-export async function runCells({ env = process.env, only = null } = {}) {
+export async function runCells({ env = process.env, only = null, clean = true } = {}) {
   const loaded = loadRuntimeConfig(env);
   if (!loaded.ok) {
     return {
@@ -58,9 +64,9 @@ export async function runCells({ env = process.env, only = null } = {}) {
   }
   const config = loaded.config;
   const ctx = createCtx({ config });
-  const state = { vaultsDir: env.IGNIS_QA_VAULTS_DIR || null, cleanup: [] };
+  const state = { vaultsDir: env.IGNIS_QA_VAULTS_DIR || null, cleanup: [], env };
   try {
-    await cleanWorkspace(ctx);
+    if (clean) await cleanWorkspace(ctx);
     const pool = only ? [...SUITES, ...ONLINE_SUITES] : SUITES;
     for (const [name, modPath] of pool) {
       if (only && !only.includes(name)) continue;
@@ -74,7 +80,7 @@ export async function runCells({ env = process.env, only = null } = {}) {
       await mod.run(ctx, state);
     }
   } finally {
-    cleanupTempVaults(state.vaultsDir);
+    await cleanupTempVaults(ctx, state.vaultsDir);
     await ctx.close();
   }
   const counts = { PASS: 0, FAIL: 0, BLOCKED: 0 };
@@ -87,6 +93,7 @@ export async function runCells({ env = process.env, only = null } = {}) {
     counts,
     requestCount: ctx.requestIds.length,
     cells: ctx.results,
+    extras: state.extras || [],
     requestIds: ctx.requestIds,
   };
 }
@@ -98,7 +105,7 @@ async function main() {
   const outFile = outIdx >= 0 ? args[outIdx + 1] : null;
   const onlyIdx = args.indexOf('--only');
   const only = onlyIdx >= 0 ? args[onlyIdx + 1].split(',') : null;
-  const report = await runCells({ only });
+  const report = await runCells({ only, clean: !args.includes('--no-clean') });
   if (outFile) fs.writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n', 'utf8');
   if (json) {
     console.log(JSON.stringify(report, null, 2));
@@ -107,7 +114,8 @@ async function main() {
       console.log(`[R-AC] BLOCKED — ${report.blockers.join(' | ')}`);
     } else {
       for (const c of report.cells) console.log(`${c.result.padEnd(7)} ${c.cell}  ${c.evidence}`);
-      console.log(`summary: ${JSON.stringify(report.counts)} (requests=${report.requestCount})`);
+      for (const x of report.extras || []) console.log(`${x.result.padEnd(7)} ${x.id}  ${x.evidence}`);
+      console.log(`summary: ${JSON.stringify(report.counts)} (extras=${(report.extras || []).length}, requests=${report.requestCount})`);
     }
   }
   process.exit(report.status === 'fail' ? 1 : 0);

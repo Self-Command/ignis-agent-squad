@@ -62,8 +62,12 @@ export class IgnisClient {
    * Returns { status, headers, requestId, json, text, bytes }.
    * Never throws on HTTP status — callers assert on `status` / `json.errorCode`.
    */
-  async rest(method, relPath, { body, headers = {}, raw = false, timeoutMs, auth = true, base = this.basePath } = {}) {
+  async rest(method, relPath, { body, headers = {}, raw = false, timeoutMs, auth = true, base = this.basePath, vault } = {}) {
     const reqHeaders = this._headers(headers, { auth, json: true });
+    if (vault !== undefined) {
+      if (vault === null) delete reqHeaders['X-Ignis-Vault'];
+      else reqHeaders['X-Ignis-Vault'] = vault;
+    }
     let payload;
     if (body !== undefined && body !== null) {
       if (typeof body === 'string' || body instanceof Uint8Array || Buffer.isBuffer(body)) {
