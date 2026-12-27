@@ -1,6 +1,6 @@
 # Ignis Agent Squad 接入模板（E5 / E6 / 小队）
 
-把 Ignis 插件接到 Multica 小队并按周期巡检的可复制模板。全部使用占位符，不含真实密钥。命令参数按 `multica 0.14.1 --help` 核对过；端到端执行依赖插件实现（DEV-152），尚未实测（见各目录的「验证状态」与 AC-E5 / AC-E6）。
+把 Ignis 插件接到 Multica 小队并按周期巡检的可复制模板。全部使用占位符，不含真实密钥。命令参数按 `multica 0.14.1 --help` 核对；静态项（工具名、REST 路径、错误码、env/header 名）已对照 PR #10 实现（`1459d58`）校订；需真实环境的部分标为 blocked（见各目录的「验证状态」与 AC-E5 / AC-E6）。
 
 ## 目录
 
@@ -20,11 +20,11 @@ skill 包在仓库根的 `skills/` 目录（`skills/README.md`）。
 4. **创建 agent 与小队**：按 `squad/README.md` 创建 4 个 agent、绑定 skill、挂载 MCP、注入 `IGNIS_API_KEY`，再创建 squad 并设置 instructions。
 5. **创建 E6 autopilot**：按 `e6-autopilot/README.md` 创建、手动触发一次，确认 `autopilot runs` 成功且 issue 中有报告。
 
-## 验收对照（待 DEV-152 实测）
+## 验收对照（静态已验证；真实环境 blocked）
 
-| AC | 验收步骤 | 说明文档 | 当前状态 |
-|---|---|---|---|
-| AC-E1 | 导入一个新 skill（或 `ignis-vault-init`）并绑定到 agent → 用现有工具完成一次任务 → `git diff` 为空；`multica skill list --output json` 可见；硬编码扫描 0 命中 | `skills/README.md` | 待 DEV-152 实现落地后实测 |
-| AC-E5 | 配好 workspace MCP 并挂到 agent → 真实运行中 `tools/list` 可见且至少一次调用成功 | `templates/e5-mcp/README.md` 步骤 5 | 待 DEV-152 实现落地后实测 |
-| AC-E6 | 创建 autopilot → `trigger` → `autopilot runs` 成功且有结果；依赖缺失时错误可见 | `templates/e6-autopilot/README.md` | 待 DEV-152 实现落地后实测 |
+| AC | 验收步骤 | 说明文档 | 静态核对（PR #10 `1459d58`） | 真实环境 |
+|---|---|---|---|---|
+| AC-E1 | 导入一个新 skill（或 `ignis-vault-init`）并绑定到 agent → 用现有工具完成一次任务 → `git diff` 为空；`multica skill list --output json` 可见；硬编码扫描 0 命中 | `skills/README.md` | 已完成：工具名、73/73 格、扫描 0 命中、打包、`tests-v1` 42/42 | **blocked**：需真实工作区 + 运行中的插件 |
+| AC-E5 | 配好 workspace MCP 并挂到 agent → 真实运行中 `tools/list` 可见且至少一次调用成功 | `templates/e5-mcp/README.md` 步骤 5 | 已完成：端点/header/env 名一致；harness `tools/list` 79 工具 | **blocked**：需真实 Ignis + Multica runtime（`${IGNIS_API_KEY}` 展开未实测） |
+| AC-E6 | 创建 autopilot → `trigger` → `autopilot runs` 成功且有结果；依赖缺失时错误可见 | `templates/e6-autopilot/README.md` | 已完成：run prompt 工具名均存在；巡检 op 为服务端 op | **blocked**：需真实工作区 + autopilot 创建/触发 |
 

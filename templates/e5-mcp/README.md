@@ -2,11 +2,11 @@
 
 目标（AC-E5）：按本说明把 Ignis 插件的 `/mcp/` 端点配成 Multica workspace MCP 服务器，挂到 agent，并在一次真实运行中确认 `tools/list` 可见且至少一次调用成功。
 
-**验证状态**：CLI 参数按 `multica 0.14.1 --help` 核对（verified）；`${IGNIS_API_KEY}` 展开只在 Claude Code 与 Codex 路径经 Multica 源码核实（ADR-003），**尚未在真实 MCP 会话实测**；插件端点依赖 DEV-152 实现落地。AC-E5 实测未完成前不标为已验证。
+**验证状态**：CLI 参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`1459d58`）核对静态项：MCP 端点路径 `/api/ext/local-rest-api/mcp/`（`routes.js` 在 `BASE = /api/ext/local-rest-api` 下挂载 `/mcp`）、Bearer 鉴权头名（`Authorization`，可按 `authorizationHeaderName` 配置）、Ignis 侧 env `IGNIS_LOCAL_REST_API_KEY`（`config.js` 读取，不落 `config.json`）、`X-Ignis-Vault` 解析（`policy/engine.js`）；本地 harness 的 `tools/list` 返回 79 个固定工具（18 上游 + 61 新）。**blocked（真实环境）**：`${IGNIS_API_KEY}` 在真实 MCP 会话中的展开与 AC-E5 端到端未执行——需要运行中的 Ignis（部署 PR #10 插件）+ Multica runtime + 真实工作区；ADR-003 的展开结论仅来自 Multica 源码核实。
 
 ## 前置
 
-- 本仓库的插件 fork（`plugins/obsidian-ignis-rest-api/`）已部署到 Ignis，并对目标 vault 启用（安装步骤见 DEV-156 的 README）。
+- 本仓库的插件 fork（`plugins/obsidian-ignis-rest-api/`，v1.1.0，PR #10）已部署到 Ignis，并对目标 vault 启用（安装步骤见 DEV-156 的 README）。
 - Ignis 经 HTTPS 可达（反代或直连 TLS），MCP 端点路径为 `/api/ext/local-rest-api/mcp/`。
 - 工作区有可用 runtime；agent 运行在 Claude Code 或 Codex 上（其他 runtime 的 `${VAR}` 展开未核实，见「故障排查」的回退方案）。
 - 以下步骤 1、2 由 Operator（agent 的人类 owner 或 workspace owner/admin）执行——agent 自身调用 env 端点会被拒（403）。
@@ -95,8 +95,8 @@ multica agent mcp list <agent-id> --output json
    ```
 
 2. 预期结果：
-   - `tools/list` 可见核心工具（如 `capabilities_list`、`vaults_list`、`vault_list`、`vault_read`、`folder_create`、`trash_list`）；工具集合取决于插件版本。
-   - 至少一次 `tools/call` 成功（如 `capabilities_list` 返回 `apiVersion`、`policy`、`coreOps`）。
+   - `tools/list` 可见 79 个固定工具（18 个上游工具 + 61 个新工具；有已注册扩展时另计扩展工具），例如 `capabilities_list`、`vaults_list`、`vault_list`、`vault_read`、`folder_create`、`trash_list`。
+   - 至少一次 `tools/call` 成功（如 `capabilities_list` 返回 `apiVersion: "1"`、`policy`、`coreOps`（79 项））。
    - 回复中没有出现密钥值。
 3. 记录证据供 AC-E5 验收：agent 回复、运行时间、`requestId`（可用 `audit_list` 或 `GET /audit?requestId=` 对照审计）。
 
@@ -110,5 +110,5 @@ multica agent mcp list <agent-id> --output json
 | `40401 VAULT_NOT_FOUND` | `X-Ignis-Vault` 不是已启用 vault id | 用 `vaults_list` 取正确的 vault id |
 | `40097 VAULT_AMBIGUOUS` | 多 vault 且未指定 vault | 加 `X-Ignis-Vault`，或每次工具调用传 `vault` 参数 |
 | agent 看不到 `ignis` 工具 | 未执行 `agent mcp add`、被 `agent mcp disable`、或 agent 自身 `mcp_config` 同名覆盖 | `agent mcp list <agent-id>` 检查；移除同名私有条目 |
-| 缺少新对象工具（如 `folder_create`） | 运行的是未合入 fork 的旧插件 | 确认部署的是本仓库插件 fork（DEV-152） |
+| 缺少新对象工具（如 `folder_create`） | 运行的是未合入 fork 的旧插件 | 确认部署的是 PR #10 的插件 fork（v1.1.0；`tools/list` 应为 79 个固定工具） |
 | `50301 BRIDGE_OFFLINE` | 该 vault 没有打开的 Ignis 浏览器标签页 | 打开 Ignis 标签页后重试；核心文件操作不受影响 |

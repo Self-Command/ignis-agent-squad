@@ -64,6 +64,6 @@ multica agent skills list <agent-id> --output json
 
 ## 验证状态
 
-- 内容依据：`docs/api/plugin-api-contract.md`（main `7fa336a`）、`docs/architecture/0001-ignis-agent-squad-v1.md` §4 D7。
-- 已验证：目录结构与 frontmatter；本地打包命令（已执行，zip 内含 `ignis-operations/SKILL.md`）；Multica CLI 参数按 `multica 0.14.1 --help` 核对。
-- 未验证（待 DEV-152 实现落地）：在真实 Ignis 上导入并调用工具（AC-E1、AC-E5）；`${IGNIS_API_KEY}` 在真实 MCP 会话中的展开（AC-E5）；E6 autopilot 端到端（AC-E6）。未实测前不写作已验证。
+- 内容依据：`docs/api/plugin-api-contract.md`（main `7fa336a`，含 PR #10 的 R1–R6 校订）、`docs/architecture/0001-ignis-agent-squad-v1.md` §4 D7，以及 PR #10 分支 `agent/valve/d41989cf391f`（`1459d58`）实现。
+- 已对照实现（静态 + 本地）：79 个 MCP 工具名、REST 方法与路径、错误码、env/header 名与实现一致；73/73 v1 格覆盖；目录结构与 frontmatter；本地打包命令（zip 内含 `ignis-operations/SKILL.md`）；Multica CLI 参数按 `multica 0.14.1 --help` 核对；`npm run test:v1` 在 PR #10 代码上 42/42 通过（Node v24.22.2）。参数边界见 `ignis-operations` 的「MCP 参数边界」。
+- **blocked（真实环境）**：在真实 Ignis + Multica 工作区导入并运行 skill（AC-E1、AC-E5）；`${IGNIS_API_KEY}` 在真实 MCP 会话中的展开（AC-E5）；E6 autopilot 端到端（AC-E6）。需运行中的插件（PR #10 部署）与部署环境；未实测前不写作已验证。

@@ -22,7 +22,7 @@ description: 对 Ignis/Obsidian vault 执行只读健康巡检——能力预检
    - 需要完整清单时用 `trash_export`；超过 5,000 条会返回 `41310`，此时改由 `trash_list` 分页汇总并注明。
    - 巡检不恢复、不清空；只在建议里提示调用方按需处理。
 5. **链接图统计（可选，O7-Q `graph_query`）**：`mode: "statistics"` → `notes`、`links`、`unresolvedLinks`、`orphanNotes`、`topBacklinked`。该 op 服务端计算，离线也可用；失败时按第 1 步的方式记录错误。
-6. **标签概况（可选，O6-R `tag_list`）**：仅在报告需要时调用，记录标签数量与顶层标签计数；分页到 `hasMore:false`。
+6. **标签概况（可选，O6-R `tag_list`）**：仅在报告需要时调用，记录标签总数与顶层标签计数；默认返回前 1000 个标签，超过时用 REST `GET /tags/?limit=&offset=` 继续翻页（MCP `tag_list` 的 `limit`/`offset` 运行时接受，但上游工具 schema 未声明，见 `ignis-operations` 的「MCP 参数边界」）。
 7. **生成报告**：按下面的模板输出；每个小节标注状态（OK / WARN / FAILED）、计数与证据。
 
 ## 报告模板
@@ -68,5 +68,6 @@ description: 对 Ignis/Obsidian vault 执行只读健康巡检——能力预检
 
 ## 依据与验证状态
 
-- 依据：`docs/api/plugin-api-contract.md`（main `7fa336a`）引用格 O1-R、O6-R、O7-Q、O7-E、O13-E、O15-R、O15-E；触发入口 E6。
-- 验证状态：尚未对接运行中的插件实测（DEV-152 进行中）；AC-E6 实测待 DEV-152 落地且 autopilot 模板安装后执行。
+- 依据：`docs/api/plugin-api-contract.md`（main `7fa336a`，含 PR #10 的 R1–R6 校订）引用格 O1-R、O6-R、O7-Q、O7-E、O13-E、O15-R、O15-E；触发入口 E6。
+- 已对照实现（静态 + 本地 harness）：`capabilities_list`、`vault_info`、`link_broken`、`trash_list`/`trash_export`、`graph_query`（`statistics`）、`tag_list` 的字段与错误码与 PR #10（`1459d58`）一致；`tests-v1` 42/42 通过（Node v24.22.2）。
+- 状态：**blocked（真实环境）**——尚未通过真实 autopilot 在运行中的 Ignis 上执行巡检（AC-E6 实测待部署环境与 DEV-153）。
