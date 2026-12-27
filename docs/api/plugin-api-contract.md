@@ -536,6 +536,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 **`vault.create`**（O1-W）
 - REST `POST /vaults`，body `{ name: string }`；MCP `vault_create { name: string }`。
 - 参数：`name` 按 `isValidVaultName`。转发 Ignis `/api/vault/create` 语义（创建目录与 `.obsidian/`）。
+- 创建后立即为本插件（`local-rest-api`）启用新 vault（Ignis `POST /api/plugins/local-rest-api/enable {vault}`）：`GET /vaults` 的列表来源是 `ctx.getEnabledVaults()`（§1.3），启用后新 vault 才「出现在列表」（AC-O1W）并可经本 API 管理。启用失败 → 返回对应错误（`50302`/`50402`），vault 已落盘，可用 `server.plugins.enable?id=local-rest-api&vault=<name>` 幂等重试。
 - 返回 `201` `{ ok: true, id, name, path }` + `Location: {BASE}/vaults/{id}`；已存在 → `409 40922`。
 - 错误：`40096`、`40301`、`40306`、`40922`、`50302`、`50402`。
 
@@ -682,7 +683,8 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 - REST `POST /search?pathPrefix=&limit=&offset=`，`Content-Type` 为 `application/vnd.olrapi.jsonlogic+json` 或 `application/json`；MCP `search_query { vault?, query: object, pathPrefix?: string, limit?: int(1..1000, 默认 200), offset?: int(≥0) }`。
 - 上下文对象：`{ path, tags, frontmatter, stat, content?, links, backlinks, unresolvedLinks }`（`content` 仅在查询串包含 `"content"` 时加载，上游行为）。可查：`frontmatter.<key>`（O5-Q）、`tags`（O6-Q）、`links`/`backlinks`（O7-Q）、`path` 等。
 - 返回上游数组 `[{ filename, result }]`，按 `filename` 升序；分页元数据走头/`_meta.pagination`。
-- 错误：`40070`、`40012`、`40015`、`40021`、`40302`、`40091`。
+- 请求体必须是 JSON 对象；JSON 解析失败或非对象（数组、标量、空体）→ `400` `40094 INVALID_JSON`，不得静默返回 `[]`。
+- 错误：`40070`、`40012`、`40015`、`40021`、`40302`、`40091`、`40094`。
 
 ### 6.4 O4 Attachment
 
@@ -999,11 +1001,12 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 
 **`server.plugins.enable`**（O14-W）
 - REST `POST /server/plugins/{id}/enable?vault=<vault>`（`vault` 省略 → 解析值）；MCP `server_plugin_enable { vault?: string, id: string }`。
+- 目标 vault：`?vault=` / MCP `vault` 直接指定要为其启用插件的 vault，**不要求**它已在本插件的启用列表内（否则新 vault 永远无法启用）；名称非法或 Ignis 中不存在 → `40401`。省略时按 §1.3 解析。
 - 预检插件存在（其余 `server.plugins.list` 结果 → 否则 `40403`）；转发 Ignis `POST /api/plugins/{id}/enable {vault}`；返回 `{ ok: true, id, vault, enabled: true }`。
 - 错误：`40301`、`40306`、`40403`、`40401`、`50302`、`50402`。
 
 **`server.plugins.disable`**（O14-W）
-- REST `POST /server/plugins/{id}/disable?vault=<vault>`；MCP `server_plugin_disable { vault?: string, id: string }` → `{ ok: true, id, vault, enabled: false }`。
+- REST `POST /server/plugins/{id}/disable?vault=<vault>`；MCP `server_plugin_disable { vault?: string, id: string }` → `{ ok: true, id, vault, enabled: false }`。目标 vault 语义同 enable（省略 → §1.3 解析）。
 - 错误：同 enable（含 `50402`）。
 
 ### 6.15 O15 Trash

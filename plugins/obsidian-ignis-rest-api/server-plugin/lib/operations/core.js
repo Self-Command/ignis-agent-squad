@@ -216,7 +216,11 @@ function registerVaultOps() {
       if (!isVaultNameValid(name)) throw makeError('INVALID_NAME', 'Vault name is not valid.', { details: { kind: 'vault_name' } });
       if (c.plugin.ctx.getEnabledVaults().includes(name)) throw makeError('VAULT_ALREADY_EXISTS');
       const res = await c.plugin.admin.vaultCreate(name, c.req);
-      return { ok: true, id: res.id || name, name, path: res.path || null };
+      const id = res.id || name;
+      // AC-O1W requires the new vault to appear in GET /vaults; vault.list reports ctx.getEnabledVaults() (§1.3),
+      // so this plugin must be enabled for the new vault. If enabling fails, POST /server/plugins/<id>/enable?vault=<name> retries idempotently.
+      await c.plugin.admin.pluginEnable(c.plugin.id, id, c.req);
+      return { ok: true, id, name, path: res.path || null };
     },
   });
 
@@ -850,7 +854,7 @@ function registerNoteOps() {
     mutating: false, idempotent: true, pathScopes: ['pathPrefix'],
     handler: async (c) => {
       const query = c.params.query;
-      if (query === undefined || query === null || typeof query !== 'object') throw validationError('query', 'must_be_object');
+      if (query === undefined || query === null || typeof query !== 'object' || Array.isArray(query)) throw validationError('query', 'must_be_object');
       const limit = toInt(c.params.limit, 'limit', { min: 1, max: 1000, def: 200 });
       const offset = toInt(c.params.offset, 'offset', { min: 0, def: 0 });
       const prefix = stripTrailingSlash((c.params.pathPrefix || '').replace(/^\/+|\/+$/g, ''));
