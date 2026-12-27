@@ -49,6 +49,7 @@ node tests/acceptance/runtime/e5-mcp.mjs [--json] [--agent-mcp]
 | `runtime/client.mjs` | 零依赖 REST + MCP（JSON-RPC 2.0 over Streamable HTTP，含 SSE 解析）客户端 |
 | `runtime/preflight.mjs` | `S-ENV-preflight`：Ignis 可达 / 鉴权 / QA vault / MCP `/mcp/` 工具列表；Multica workspace MCP 与 `custom_env` 仅 advisory |
 | `runtime/e5-mcp.mjs` | `S-E5-MCP`：AC-E5 直连 MCP 会话（`initialize → tools/list → tools/call`）；`--agent-mcp` 可选自挂 `mcp-config` 做真实 `claude -p` 调用并始终 `--mcp-config null` 清理（403 记为平台限制证据） |
+| `runtime/v1-cells.mjs` + `runtime/suite/*.mjs` | 逐格 `R-AC-*` 运行器与按对象分组的验收用例（离线全量 + `--only bridge-online` 在线轮） |
 | `runtime/client.test.mjs` | 客户端、env 文件、预检、AC-E5 的单元测试（本地 mock server；不产生任何 Ignis 证据） |
 | `matrix.test.mjs` | `S-MATRIX`：73/72/1/7 计数、§10↔§8.2↔§9↔§7.1 一致、矩阵文档防漂移 |
 | `contract.test.mjs` | `S-CONTRACT`：§5⇄§8 三向一致、无 v2/负向 op、MCP 名唯一、上游 18 工具注解、§11 负向面 |
@@ -96,12 +97,25 @@ set -a; . /abs/path/to/qa-env; set +a; node tests/acceptance/runtime/preflight.m
 1. `node tests/acceptance/runtime/e5-mcp.mjs --json` — 直连 `{origin}/api/ext/local-rest-api/mcp/`：`initialize` → `tools/list`（要求 79 工具含 `vault_list`/`vault_read`/`folder_create`/`capabilities_list`/`trash_list`，无 exec/eval/proxy 禁名）→ `tools/call`（`capabilities_list`、`vault_list`，记录 `requestId`），Bearer 鉴权。
 2. `--agent-mcp`（可选）：`multica agent update <自己的 agent id> --mcp-config-file <tmp>` 把 `ignis` 条目挂到自身（本地测试密钥按字面量写入、只存 Multica 存储）→ `multica agent get` 确认已存 → 真实 `claude -p --mcp-config <tmp> --strict-mcp-config` 调用 `mcp__ignis__vault_list` → **无论成功与否** `--mcp-config null` 清理并复核 `mcp_config === null`。`multica agent update` 返回 403 等错误时记为 `blocked-platform` 证据，不再列为 Operator 待办。临时配置文件在系统临时目录、用完即删。
 
-## 逐格验收（QA 环境就绪后）
+## 逐格验收（`v1-cells.mjs`，已接入真实 Ignis）
 
-1. `IGNIS_QA_ENV_FILE=<path> node tests/acceptance/runtime/preflight.mjs --json` → 期望 `pass`（Ignis 可达、鉴权通过、QA vault 在 enabled vaults、MCP `/mcp/` 返回工具数）。
-2. 逐格运行 `R-AC-*`（命名与矩阵「验证 / 测试 ID」列一致）：`runtime/client.mjs` 发 REST + MCP；需要在线浏览器标签页的格（O12/O16/O10/O11 桥依赖 op、Bases query）用本机 Playwright 打开 Ignis 页面使 companion 在线；不可行则如实 `BLOCKED` 并写原因与证据。
-3. 每格结果写入 `tests/acceptance/data/cell-results.json`（`PASS`/`FAIL`/`BLOCKED` + 证据）→ `node tests/acceptance/generate-acceptance-records.mjs` 更新 `docs/acceptance/v1-acceptance-report.md` → 回填 `docs/qa/acceptance-report.md` §4/§5 → `node scripts/ci/acceptance-records.mjs` 必须通过。
-4. 失败项保留最小复现（请求/响应 + `requestId` + 对应审计行），回本 issue 由 @trigger 转 @valve。
+```bash
+# 离线轮（不需要浏览器标签页；bridge 依赖格记 50301 → BLOCKED）
+IGNIS_QA_ENV_FILE=<qa-runtime.env> \
+IGNIS_QA_VAULTS_DIR=<.ignis-qa/vaults> \
+IGNIS_QA_DATA_DIR=<.ignis-qa/data/plugins/local-rest-api> \
+  node tests/acceptance/runtime/v1-cells.mjs --out ./results-offline.json
+
+# 在线轮（先用 Playwright 打开 http://localhost:8080/?vault=ignis-qa-vault，待 /commands/ 返回 200）
+node tests/acceptance/runtime/v1-cells.mjs --only bridge-online --out ./results-online.json
+```
+
+- 运行器清空 `QA-Acceptance/` 夹具工作区后顺序执行 `runtime/suite/*.mjs`（vault-folder、note-attachment、property-tag、link-canvas-base、plugin-server、bridge-extension-ui），逐格输出 `PASS / FAIL / BLOCKED` + 证据（含 `requestId`），退出码 0（无 FAIL）或 1。
+- 在线轮 `--only bridge-online` 只跑需要 Obsidian 标签页的格（O11-R、O12-R、O16-X、O16-R），结果覆盖离线轮的 BLOCKED；其余 bridge 依赖格在环境条件不满足时仍如实 BLOCKED（`50301/50303/50304`）。
+- 其它可选环境变量：`IGNIS_QA_VAULTS_DIR`（磁盘夹具/校验 `.obsidian`、`.git` 等）、`IGNIS_QA_DATA_DIR`（backup 字节比对）。
+- 每格结果写入 `tests/acceptance/data/cell-results.json`（`PASS`/`FAIL`/`BLOCKED` + 证据）→ `node tests/acceptance/generate-acceptance-records.mjs` 更新 `docs/acceptance/v1-acceptance-report.md` → 回填 `docs/qa/acceptance-report.md` §4/§5 → `node scripts/ci/acceptance-records.mjs` 必须通过。
+- 失败项保留最小复现（请求/响应 + `requestId` + 对应审计行），回本 issue 由 @trigger 转 @valve。
+- 注意：`server.plugins.disable local-rest-api` 会关闭插件自身路由（勿在 QA 实例上对自身做启停测试，用 `headless-sync` 验证 O14-W）。
 
 ## 重新生成上游清单
 
