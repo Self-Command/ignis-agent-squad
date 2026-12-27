@@ -3,7 +3,8 @@
 // checks verify the online behaviour when the companion bridge answers, and
 // otherwise verify the explicit 50301 BRIDGE_OFFLINE contract and stay BLOCKED.
 import assert from 'node:assert/strict';
-import { WORKSPACE } from './harness.mjs';
+import { loadRuntimeConfig } from '../config.mjs';
+import { WORKSPACE, createCtx } from './harness.mjs';
 
 export const cells = [
   'O15-R', 'O15-Q', 'O15-D', 'O15-E',
@@ -23,7 +24,7 @@ function isOffline(res) {
   return res.status === 503 && res.json && res.json.errorCode === 50301;
 }
 
-export async function run(ctx) {
+export async function run(ctx, state = {}) {
   const W = WORKSPACE;
   const T = `${W}/Trash`;
 
@@ -379,25 +380,79 @@ export async function run(ctx) {
 
   // ---------- O12-X ----------
   await ctx.cell('O12-X', async () => {
+    // 1) Main QA instance keeps the default empty commandAllowlist (fail-closed):
+    //    the allowlist gate rejects before bridge lookup, so 403/40304 works offline.
     const denied = await ctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
-    if (isOffline(denied)) {
-      return {
-        result: 'BLOCKED',
-        evidence: `POST /commands/editor:toggle-bold/ → 503/50301 BRIDGE_OFFLINE（明确错误码非 500，req=${denied.requestId}）；命令执行需在线浏览器标签页：主实例空 allowlist → 403/40304；policy 变体白名单内成功 + command-palette:open → awaitingUserInteraction=true；ro 变体只读 → 40301`,
-      };
-    }
-    // Main QA instance keeps the default empty commandAllowlist (fail-closed):
-    // only the rejection gate is verifiable here. Allowlisted execution + the
-    // interaction header need the policy variant (tab on 8082), read-only
-    // rejection the ro variant (tab on 8081).
     ctx.assertError(denied, 403, 40304, 'command not in allowlist');
     assert.equal(denied.json.details && denied.json.details.commandId, 'editor:toggle-bold');
     const denied2 = await ctx.rest('POST', '/commands/command-palette:open/', { body: {} });
     ctx.assertError(denied2, 403, 40304, 'command not in allowlist (command-palette:open)');
-    return {
-      result: 'BLOCKED',
-      evidence: `默认空 commandAllowlist：POST /commands/editor:toggle-bold/ 与 command-palette:open → 403/40304（details.commandId，req=${denied.requestId}/${denied2.requestId}）；白名单内成功 + awaitingUserInteraction=true 需 policy 变体在线（8082），只读拒绝需 ro 变体在线（8081）`,
-    };
+    const env = state.env || process.env;
+
+    // 2) ro variant (8081): readOnly gate → 403/40301 (checked before bridge; no tab needed).
+    let roNote = '未配置 IGNIS_QA_VARIANT_RO_ENV_FILE';
+    let roOk = false;
+    const roFile = (env.IGNIS_QA_VARIANT_RO_ENV_FILE || '').trim();
+    if (roFile) {
+      const loaded = loadRuntimeConfig({ IGNIS_QA_ENV_FILE: roFile });
+      if (loaded.ok) {
+        const rctx = createCtx({ config: loaded.config });
+        try {
+          const roRes = await rctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
+          rctx.assertError(roRes, 403, 40301, 'ro variant command.execute');
+          roOk = true;
+          roNote = `ro 变体（8081）POST /commands/editor:toggle-bold/ → 403/40301（req=${roRes.requestId}）`;
+        } finally {
+          await rctx.close();
+        }
+      } else {
+        roNote = `ro 变体 env 无效：${[...loaded.missing, ...loaded.errors].join('; ')}`;
+      }
+    }
+
+    // 3) policy variant (8082): allowlisted execution + awaitingUserInteraction need its browser tab.
+    let policyNote = '未配置 IGNIS_QA_VARIANT_POLICY_ENV_FILE';
+    let policyOk = false;
+    const pFile = (env.IGNIS_QA_VARIANT_POLICY_ENV_FILE || '').trim();
+    if (pFile) {
+      const loaded = loadRuntimeConfig({ IGNIS_QA_ENV_FILE: pFile });
+      if (loaded.ok) {
+        const pctx = createCtx({ config: loaded.config });
+        try {
+          const cmdList = await pctx.rest('GET', '/commands/');
+          if (cmdList.status === 503 && cmdList.json && cmdList.json.errorCode === 50301) {
+            policyNote = `policy 变体 bridge 离线（GET /commands/ → 503/50301，req=${cmdList.requestId}）`;
+          } else {
+            pctx.assertOk(cmdList, 'policy GET /commands/');
+            const exec = await pctx.rest('POST', '/commands/editor:toggle-bold/', { body: {} });
+            pctx.assertStatus(exec, 204, 'policy allowlisted editor:toggle-bold');
+            const hdrFalse = String(exec.headers['x-awaiting-user-interaction'] ?? '');
+            assert.equal(hdrFalse, 'false', `policy editor:toggle-bold X-Awaiting-User-Interaction=${JSON.stringify(hdrFalse)}`);
+            const popup = await pctx.rest('POST', '/commands/command-palette:open/', { body: {} });
+            pctx.assertStatus(popup, 204, 'policy allowlisted command-palette:open');
+            const hdrTrue = String(popup.headers['x-awaiting-user-interaction'] ?? '');
+            assert.equal(hdrTrue, 'true', `policy command-palette:open X-Awaiting-User-Interaction=${JSON.stringify(hdrTrue)}`);
+            const outside = await pctx.rest('POST', '/commands/app:open-settings/', { body: {} });
+            pctx.assertError(outside, 403, 40304, 'policy command not in allowlist');
+            const mcp = await pctx.mcp('command_execute', { commandId: 'command-palette:open' });
+            assert.equal(mcp.isError, false, `MCP command_execute isError: ${JSON.stringify(mcp.body).slice(0, 160)}`);
+            assert.equal(mcp.body.awaitingUserInteraction, true, `MCP command_execute awaitingUserInteraction=${JSON.stringify(mcp.body).slice(0, 160)}`);
+            policyOk = true;
+            policyNote = `policy 变体（8082）白名单内：editor:toggle-bold → 204 X-Awaiting-User-Interaction=${hdrFalse}（req=${exec.requestId}）、command-palette:open → 204 头=${hdrTrue}（req=${popup.requestId}）+ MCP command_execute awaitingUserInteraction=true（req=${mcp.requestId}）、app:open-settings → 403/40304`;
+          }
+        } finally {
+          await pctx.close();
+        }
+      } else {
+        policyNote = `policy 变体 env 无效：${[...loaded.missing, ...loaded.errors].join('; ')}`;
+      }
+    }
+
+    const mainNote = `主实例默认空 commandAllowlist：editor:toggle-bold 与 command-palette:open → 403/40304（req=${denied.requestId}/${denied2.requestId}）`;
+    if (policyOk && roOk) {
+      return { evidence: `${mainNote}；${policyNote}；${roNote}` };
+    }
+    return { result: 'BLOCKED', evidence: `${mainNote}；${policyNote}；${roNote}` };
   });
 
   // ---------- O16-X ----------
