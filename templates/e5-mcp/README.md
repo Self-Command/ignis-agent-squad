@@ -2,7 +2,7 @@
 
 目标（AC-E5）：按本说明把 Ignis 插件的 `/mcp/` 端点配成 Multica workspace MCP 服务器，挂到 agent，并在一次真实运行中确认 `tools/list` 可见且至少一次调用成功。
 
-**验证状态**：CLI 参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`1459d58`）核对静态项：MCP 端点路径 `/api/ext/local-rest-api/mcp/`（`routes.js` 在 `BASE = /api/ext/local-rest-api` 下挂载 `/mcp`）、Bearer 鉴权头名（`Authorization`，可按 `authorizationHeaderName` 配置）、Ignis 侧 env `IGNIS_LOCAL_REST_API_KEY`（`config.js` 读取，不落 `config.json`）、`X-Ignis-Vault` 解析（`policy/engine.js`）；本地 harness 的 `tools/list` 返回 79 个固定工具（18 上游 + 61 新）。**blocked（真实环境）**：`${IGNIS_API_KEY}` 在真实 MCP 会话中的展开与 AC-E5 端到端未执行——需要运行中的 Ignis（部署 PR #10 插件）+ Multica runtime + 真实工作区；ADR-003 的展开结论仅来自 Multica 源码核实。
+**验证状态**：CLI 参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`d5931dd`）核对静态项：MCP 端点路径 `/api/ext/local-rest-api/mcp/`（`routes.js` 在 `BASE = /api/ext/local-rest-api` 下挂载 `/mcp`）、Bearer 鉴权头名（`Authorization`，可按 `authorizationHeaderName` 配置）、Ignis 侧 env `IGNIS_LOCAL_REST_API_KEY`（`config.js` 读取，不落 `config.json`）、`X-Ignis-Vault` 解析（`policy/engine.js`）；本地 harness 的 `tools/list` 返回 79 个固定工具（18 上游 + 61 新），上游 18 工具的 `inputSchema` 已附加声明可选 v1 参数。**blocked（真实环境）**：`${IGNIS_API_KEY}` 在真实 MCP 会话中的展开与 AC-E5 端到端未执行——需要运行中的 Ignis（部署 PR #10 插件）+ Multica runtime + 真实工作区；ADR-003 的展开结论仅来自 Multica 源码核实。
 
 ## 前置
 

@@ -2,7 +2,7 @@
 
 4 个 agent + 1 个 squad：把 Ignis 的操作矩阵按操作族分给唯一 owner，由队长分派与汇总。
 
-**验证状态**：命令参数按 `multica 0.14.1 --help` 核对（verified）；agent instructions 引用的工具名与 `ignis-operations` 均已对照 PR #10 实现（`1459d58`）。**blocked（真实环境）**：本模板未在真实工作区执行创建（会创建 agent/squad，属工作区变更，由 Operator 按需执行）；端到端验证并入 AC-E5 / AC-E6。
+**验证状态**：命令参数按 `multica 0.14.1 --help` 核对（verified）；agent instructions 引用的工具名与 `ignis-operations` 均已对照 PR #10 实现（`d5931dd`）。**blocked（真实环境）**：本模板未在真实工作区执行创建（会创建 agent/squad，属工作区变更，由 Operator 按需执行）；端到端验证并入 AC-E5 / AC-E6。
 
 ## 名册与挂载
 

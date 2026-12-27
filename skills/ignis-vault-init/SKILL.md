@@ -58,6 +58,6 @@ description: 按调用方给出的结构初始化 Ignis/Obsidian vault：创建�
 
 ## 依据与验证状态
 
-- 依据：`docs/api/plugin-api-contract.md`（main `7fa336a`，含 PR #10 的 R1–R6 校订）矩阵格 O1-R、O2-R、O2-W、O2-D、O3-R、O3-W、O3-D、O5-R、O5-W、O13-E、O15-R、O15-Q、O15-D。
-- 已对照实现（静态 + 本地 harness）：所用工具名、参数与错误码与 PR #10（`1459d58`）一致；`tests-v1` 覆盖 folder/property/trash 等路径，42/42 通过（Node v24.22.2）。
+- 依据：`docs/api/plugin-api-contract.md`（main `7fa336a`，含 PR #10 的 R1–R6 校订与 §1.10 附加式 schema 扩展注）矩阵格 O1-R、O2-R、O2-W、O2-D、O3-R、O3-W、O3-D、O5-R、O5-W、O13-E、O15-R、O15-Q、O15-D。
+- 已对照实现（静态 + 本地 harness）：所用工具名、参数与错误码与 PR #10（`d5931dd`）一致；`tests-v1` 覆盖 folder/property/trash 等路径，45/45 通过（Node v24.22.2）。
 - 状态：**blocked（真实环境）**——尚未在真实 Ignis 上执行本 skill 的 dry-run → 写入 → 回滚全流程（AC-E1 实测待部署环境与 DEV-153）。

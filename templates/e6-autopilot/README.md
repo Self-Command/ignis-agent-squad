@@ -4,7 +4,7 @@
 
 模式：`create_issue`，周期触发（cron），由小队队长加载 `ignis-vault-audit` 执行只读巡检，并把报告留在新建的 issue 里。插件不感知 autopilot，也不新增入口（契约 §9.6）。
 
-**验证状态**：命令参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`1459d58`）核对静态项：`run-prompt.md` 与 `ignis-vault-audit` 引用的工具名（`capabilities_list`、`vault_info`、`link_broken`、`trash_list`、`trash_export`、`graph_query`）均存在且为服务端 op；巡检字段与错误码一致。**blocked（真实环境）**：`create` / `trigger` / `runs` 的端到端执行**未运行**——会创建真实 autopilot 与运行，需在 PR #10 插件部署、E5 与小队模板安装后由 Operator 在真实工作区执行并记录 AC-E6 证据。
+**验证状态**：命令参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`d5931dd`）核对静态项：`run-prompt.md` 与 `ignis-vault-audit` 引用的工具名（`capabilities_list`、`vault_info`、`link_broken`、`trash_list`、`trash_export`、`graph_query`）均存在且为服务端 op；巡检字段与错误码一致。**blocked（真实环境）**：`create` / `trigger` / `runs` 的端到端执行**未运行**——会创建真实 autopilot 与运行，需在 PR #10 插件部署、E5 与小队模板安装后由 Operator 在真实工作区执行并记录 AC-E6 证据。
 
 ## 前置
 

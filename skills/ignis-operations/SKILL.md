@@ -34,8 +34,8 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 
 | 格 | MCP | REST | 要点 |
 |---|---|---|---|
-| O2-R | `vault_list`, `folder_tree`, `folder_stat` | `GET /vault/{path}`（目录）, `GET /folders/tree?path=`, `GET /folders/stat?path=` | 目录条目以 `/` 结尾；`folder_tree` 声明 `depth`/`limit`/`offset` 并返回分页信封（`hasMore`）；MCP `vault_list` 返回 `{files}` 与 `_meta.pagination`，REST 列举分页用 `?limit=&offset=`（响应头） |
-| O2-Q | `search_simple` | `POST /search/simple/?query=&pathPrefix=` | 目录内搜索传 `pathPrefix`；MCP `search_simple` 的 schema 只声明 `query`/`contextLength`，`pathPrefix`/`limit`/`offset` 运行时接受或走 REST（见「MCP 参数边界」） |
+| O2-R | `vault_list`, `folder_tree`, `folder_stat` | `GET /vault/{path}`（目录）, `GET /folders/tree?path=`, `GET /folders/stat?path=` | 目录条目以 `/` 结尾；`folder_tree` 声明 `depth`/`limit`/`offset` 并返回分页信封（`hasMore`）；`vault_list` 声明 `limit`/`offset`，返回 `{files}` 与 `_meta.pagination`（REST 列举用 `?limit=&offset=`，分页在响应头） |
+| O2-Q | `search_simple` | `POST /search/simple/?query=&pathPrefix=` | 目录内搜索传 `pathPrefix`（`search_simple` 已声明 `pathPrefix`/`limit`/`offset`） |
 | O2-W | `folder_create` | `POST /folders` | 幂等：新建 `created:true`，已存在 `created:false`；同名文件 `40920` |
 | O2-M | `folder_move`, `folder_copy` | `POST /folders/move`, `POST /folders/copy` | `overwrite` 默认 `false`（冲突 `40920`）；`folder_move` 默认重写链接，`allowBrokenLinks:true` 才允许断链并返回 `warnings` |
 | O2-D | `folder_delete` | `DELETE /folders?path=&recursive=&permanent=&confirm=` | 非空且未带 `recursive:true` → `40921`；默认整树进 `.trash`（返回 `trashedTo`）；`permanent:true` 需 `confirm` |
@@ -46,7 +46,7 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 | 格 | MCP | REST | 要点 |
 |---|---|---|---|
 | O3-R | `vault_read`, `vault_get_document_map` | `GET /vault/{path}`（`Accept` 变体） | `vault_read` 无 `target` 返回元数据 JSON（`tags`/`frontmatter`/`stat`/`content`/`links`/`backlinks`/`unresolvedLinks`）；传 `targetType`+`target` 读 heading/block/frontmatter 目标；`vault_get_document_map` 返回 `version`、`frontmatterFields`、`headings`、`blocks` |
-| O3-Q | `search_simple`, `search_query` | `POST /search/simple/`, `POST /search` | `search_simple` 全文带上下文；`search_query` 接收 JsonLogic 对象，可引用 `path`、`tags`、`frontmatter.<key>`、`stat`、`links`、`backlinks`、`unresolvedLinks`；两者前缀/分页参数见「MCP 参数边界」 |
+| O3-Q | `search_simple`, `search_query` | `POST /search/simple/`, `POST /search` | `search_simple` 全文带上下文；`search_query` 接收 JsonLogic 对象，可引用 `path`、`tags`、`frontmatter.<key>`、`stat`、`links`、`backlinks`、`unresolvedLinks`；两者均声明 `pathPrefix`/`limit`/`offset`（见「MCP 工具与参数」） |
 | O3-W | `vault_write`, `vault_append`, `vault_patch` | `PUT/POST/PATCH /vault/{path}` | `vault_write` 整替换（frontmatter YAML 非法 `40005`，不落盘）；`vault_append` 追加文本；`vault_patch` 结构化修改（见下节） |
 | O3-M | `vault_move`, `vault_copy` | `MOVE/COPY /vault/{path}` | 参数名用上游写法 `allowOverwrite`；`vault_move` 另有 `allowBrokenLinks`；目录用 `folder_move`/`folder_copy` |
 | O3-D | `vault_delete` | `DELETE /vault/{path}?permanent=&confirm=` | 默认进 `.trash`；`permanent:true` 需 `confirm` = 规范化 `path`；返回 `{message:"OK"}`，回收位置用 `trash_find` 查 |
@@ -82,7 +82,7 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 | O6-Q | `search_query` | `POST /search` | JsonLogic 引用 `tags` |
 | O6-W | `tag_add`, `tag_remove` | `POST /tags?path=`, `POST /tags/remove?path=` | `position`: `frontmatter`/`inline`/`both`（默认 `both`）；每次 ≤100 个；幂等，返回 `changed`/`unchanged`（移除为 `absent`）；非法标签 `40096` |
 | O6-D | `tag_remove` | `POST /tags/remove?path=` | 同 O6-W（共用 `AC-O6W`） |
-| O6-E | `tag_export` | `GET /tags/export?format=json\|csv` | MCP 超 10,000 标签 `41310` → 改用 `tag_list` 分页（REST `GET /tags/?limit=&offset=`） |
+| O6-E | `tag_export` | `GET /tags/export?format=json\|csv` | MCP 超 10,000 标签 `41310` → 改用 `tag_list` 分页（已声明 `limit`/`offset`） |
 
 ### O7 Link / Graph
 
@@ -179,17 +179,18 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 |---|---|---|---|
 | `audit.read` | `audit_list` | `GET /audit` | 按 `op`、`vault`、`phase`、`outcome`、`requestId`、`from`、`to` 查询；写操作必有 `intent` 与 `result` |
 
-## MCP 参数边界（对照 PR #10 实现）
+## MCP 工具与参数（对照 PR #10 `d5931dd` 实现）
 
-- `tools/list` 共 79 个固定工具：18 个上游工具原样保留 + 61 个新工具（扩展工具另计）。上游 18 个工具的 `tools/list` 输入 schema 保留上游原样，下列新增参数**不在声明里**，但运行时由 catalog 接受（PR #10 实现已用 harness 验证）：
-  - `search_simple`：`pathPrefix`、`limit`、`offset`（声明仅 `vault`、`query`、`contextLength`）
-  - `search_query`：`pathPrefix`、`limit`、`offset`（声明仅 `vault`、`query`）
-  - `vault_list`：`limit`、`offset`（声明仅 `vault`、`path`）
-  - `tag_list`、`command_list`：`limit`、`offset`（声明仅 `vault`）
-  - `vault_delete`：`confirm`（`permanent:true` 时必需）
+- `tools/list` 共 79 个固定工具：18 个上游工具 + 61 个新工具（扩展工具另计）。上游 18 个工具的名字与注解保持上游原样，`inputSchema` 以附加式扩展声明契约 §6 的新增可选参数（均可选，`required` 与 `additionalProperties:false` 不变）：
+  - `search_simple`：`pathPrefix`、`limit`（1..1000，默认 200）、`offset`；另有上游 `query`、`contextLength`
+  - `search_query`：`pathPrefix`、`limit`（1..1000，默认 200）、`offset`
+  - `vault_list`：`limit`（1..5000，默认 1000）、`offset`
+  - `tag_list`：`limit`（1..5000，默认 1000）、`offset`
+  - `command_list`：`limit`（1..2000，默认 500）、`offset`
+  - `vault_delete`：`confirm`（`permanent:true` 时必须等于规范化 `path`）
   - `vault_move`：`allowBrokenLinks`
 - 新工具的 schema 在 `tools/list` 中完整声明（如 `folder_delete` 的 `confirm`/`recursive`/`permanent`、`trash_purge` 的 `confirm`、`folder_move` 的 `overwrite`/`allowBrokenLinks`）。
-- 需要上述未声明参数时，优先用对应 REST 入口（查询参数/请求头显式支持，见原语表）。经 MCP 传参时，确认客户端不会按 `additionalProperties:false` 丢弃未声明参数；若你已传 `confirm` 却收到 `40092 CONFIRM_REQUIRED`，说明参数被剥掉了——改走 REST。
+- 同一参数在 REST 与 MCP 语义相同（REST 走查询参数/请求头，MCP 走工具参数）；按 `additionalProperties:false` 严格校验的客户端也能看到并传入上述参数。
 - 分页：新列表工具返回 `{items, total, limit, offset, hasMore}`；上游工具保留原形状（如 `{files}`、`{tags}`、`{commands}`），分页信息在 `_meta.pagination`（MCP）或 `X-Total-Count`/`X-Has-More` 响应头（REST）。
 
 ## 安全门：调用前检查
@@ -265,9 +266,9 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 
 ### 全文与结构化查询（O3-Q, O5-Q, O6-Q, O7-Q）
 
-- 全文：`search_simple { query, contextLength? }`（O3-Q）；目录前缀与分页用 REST `POST /search/simple/?query=&pathPrefix=&limit=&offset=`（O2-Q）。
-- 结构化：`search_query { query }`，`query` 为 JsonLogic 对象；变量形状如 `{"==": [{"var": "frontmatter.<key>"}, "<value>"]}`、`{"in": ["<tag>", {"var": "tags"}]}`、`{"in": ["<path>", {"var": "backlinks"}]}`；前缀与分页用 REST `POST /search?pathPrefix=&limit=&offset=`（O5-Q / O6-Q / O7-Q）。
-- MCP 运行时也接受 `pathPrefix`/`limit`/`offset`，但上游工具 schema 未声明（见「MCP 参数边界」）；分页看 `_meta.pagination.hasMore`，用 `offset` 翻页；`limit` 超上限 → `40091`。
+- 全文：`search_simple { query, contextLength?, pathPrefix?, limit?, offset? }`（O3-Q / O2-Q）。
+- 结构化：`search_query { query, pathPrefix?, limit?, offset? }`，`query` 为 JsonLogic 对象；变量形状如 `{"==": [{"var": "frontmatter.<key>"}, "<value>"]}`、`{"in": ["<tag>", {"var": "tags"}]}`、`{"in": ["<path>", {"var": "backlinks"}]}`（O5-Q / O6-Q / O7-Q）。
+- 分页：看 `_meta.pagination.hasMore`，用 `offset` 翻页；`limit` 超上限 → `40091`。
 
 ### 数据库报表（O9-Q, O9-E, O10-Q）
 
@@ -304,6 +305,6 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 
 ## 依据与验证状态
 
-- 依据：`docs/api/plugin-api-contract.md`（main `7fa336a`，含 PR #10 的 R1–R6 校订）与 PR #10 分支 `agent/valve/d41989cf391f`（`1459d58`）实现。
-- 已对照实现（静态 + 本地 harness）：81 个 op / 79 个 MCP 工具名、REST 方法与路径、错误码表、env 与 header 名一致；`npm run test:v1` 在 PR #10 代码上 42/42 通过（Node v24.22.2）；参数边界见上。
+- 依据：`docs/api/plugin-api-contract.md`（main `7fa336a`，含 PR #10 的 R1–R6 校订与 §1.10 附加式 schema 扩展注）与 PR #10 分支 `agent/valve/d41989cf391f`（`d5931dd`）实现。
+- 已对照实现（静态 + 本地 harness）：81 个 op / 79 个 MCP 工具名、REST 方法与路径、错误码表、env 与 header 名一致；`tools/list` 探针确认 79 工具及上述可选参数已声明（`required` 与 `additionalProperties:false` 不变）；`npm run test:v1` 在 PR #10 代码上 45/45 通过（Node v24.22.2）。
 - 状态：**blocked（真实环境）**——尚未在真实 Ignis + Multica 会话中执行 AC-E1 / AC-E5 / AC-E6；待部署环境与 DEV-153 实测。
