@@ -31,12 +31,13 @@ Workflow `CI`（`.github/workflows/ci.yml`，`ci-failure-alert.yml` 监听该名
 | `Secret scan` | `scripts/ci/secret-scan.mjs` | 全仓库密钥扫描 0 命中 | AC-G4 |
 | `Hardcode and skill scan (AC-G2, E1)` | `scripts/ci/hardcode-scan.mjs` | 核心代码与 `skills/` 无 denylist 字面量；skill 不直接引用 Ignis 管理面路径 | AC-G2、契约 §9.1 |
 | `Acceptance records (AC-G6)` | `scripts/ci/acceptance-records.mjs` | `docs/acceptance/v1-acceptance-report.md` 覆盖 73 个 v1 格 + `O14-X`，每格有结果与证据 | AC-G6 |
+| `Acceptance suite` | `scripts/ci/acceptance-suite.mjs` | `tests/acceptance/` 下全部 `*.test.{mjs,js,cjs}` 通过（契约/矩阵/报告完整性/静态 guard/实现一致性/负向面/运行时客户端夹具） | 契约 §5/§8、AC-O14X、AC-E8、AC-G6 |
 
 规则：
 
-- **pre-fork 状态**：插件 fork 目录（或 `skills/`、验收报告）尚不存在时，对应门禁打印 notice 并跳过；目录出现后即自动严格执行。DEV-152 / DEV-153 / DEV-154 合入后按实际文件布局校准脚本常量（见 §9）。
+- **pre-fork 状态**：插件 fork 目录（或 `skills/`、验收报告、`tests/acceptance/`）尚不存在时，对应门禁打印 notice 并跳过；目录出现后即自动严格执行（`tests/acceptance/` 存在但没有任何测试文件同样失败）。DEV-152 / DEV-153 / DEV-154 合入后按实际文件布局校准脚本常量（见 §9）。
 - **验收记录门禁**：报告存在后，PR 阶段要求 74 行齐全且证据非占位（FAIL/BLOCKED 照实记录不阻塞 PR）；`Release` workflow 以 `--require-report --require-pass` 运行，任一非 PASS 即阻止发布。
-- **启用 required checks**：当前 branch protection 只要求 `PR title lint`。需 Operator 在 GitHub → Settings → Branches → `main` → Edit → Require status checks，把上表其余 9 个 check 名加入（🔶 待 Operator 操作）。
+- **启用 required checks**：当前 branch protection 已要求上表 9 个既有 check（`PR title lint` + 8 个 CI 检查，verified 2026-12-27）；新增 `Acceptance suite` 需 Operator 在 GitHub → Settings → Branches → `main` → Edit → Require status checks 加入（🔶 待 Operator 操作）。
 
 ## 3. 发布前检查（preflight — 全勾才发）
 
@@ -150,8 +151,9 @@ Watching 30 min: <观察项>
 
 - 🔶 **DEV-152 插件 fork 未合入**：`Upstream tests`、`Fork tests`、`Plugin syntax check`、`Companion dist == src`、`Hardcode and skill scan` 在 fork 目录不存在时打印 notice 并跳过；fork 合入后自动生效。路径/文件名常量（`server-plugin/obsidian/src/companion.js` → `dist/obsidian-local-rest-api.js`、上游 8 个测试文件名）需按 DEV-152 实际布局校准。
 - 🔶 **上游 8 测试**：对真实上游快照（`Sxin0v0/obsidian-ignis-rest-api@a0e793f`）本地 Windows 运行 `scripts/ci/upstream-tests.mjs`：41/42 通过；唯一失败为 `tests/config-security.test.js:37` 的 POSIX `0600` 权限断言（Windows 不保留 chmod 位）。Linux CI（ubuntu-latest + Node 22）预期通过，待首次 CI 运行确认。
-- ✅ **门禁自测**：`node --test scripts/ci/tests/*.test.mjs` 本地 9/9 通过；4 个 workflow 文件通过 actionlint v1.7.12。
+- ✅ **门禁自测**：`node --test scripts/ci/tests/*.test.mjs` 本地 11/11 通过；4 个 workflow 文件通过 actionlint v1.7.12。
 - 🔶 **`Release` workflow**：未实际执行过（无 tag/版本、fork 未合入）；`npm run build` 产物与 draft release 创建待首次发布验证。
 - 🔶 **§5.2 smoke 与 §5.5 回滚**：未在真实 Ignis 实例演练（属 @filter 验收范围）。
-- 🔶 **Branch protection**：目前仅要求 `PR title lint`；§2 其余检查需 Operator 加入 required status checks。
+- 🔶 **Branch protection**：已要求 9 个既有 check（`PR title lint` + §2 的 8 个 CI 检查，verified 2026-12-27）；新增 `Acceptance suite` 待 Operator 加入 required status checks。
+- 🔶 **验收套件门禁**：`tests/acceptance/` 目前在 PR #9（DEV-153）；合入前 `Acceptance suite` 打印 notice 跳过，合入后自动严格执行。本机在 PR #9 + PR #10 合并树 69/69 通过（2026-12-27）。
 - 🔶 **验收报告路径与格式**：本 runbook 约定 `docs/acceptance/v1-acceptance-report.md`，表格表头支持 `Cell/Result/Evidence` 或 `格/结果/证据`；若 DEV-153 产出路径不同，校准 `scripts/ci/acceptance-records.mjs` 默认路径或 workflow 参数。

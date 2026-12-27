@@ -246,6 +246,54 @@ test('acceptance-records passes a complete all-PASS report and fails on gaps, pl
   assert.match(duplicate.stderr, /duplicate record for O1-R/);
 });
 
+test('acceptance-suite skips with a notice when tests/acceptance is absent', (t) => {
+  const repo = makeRepo(t);
+  const res = runGate('acceptance-suite.mjs', ['--repo-root', repo]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /tests\/acceptance\/ is not present yet/);
+});
+
+function acceptanceTest(name, { fail = false } = {}) {
+  return (
+    "import test from 'node:test';\n" +
+    "import assert from 'node:assert/strict';\n" +
+    `test('${name}', () => {\n  assert.equal(1, ${fail ? 2 : 1});\n});\n`
+  );
+}
+
+test('acceptance-suite runs every acceptance test file across subdirectories and fails on red', (t) => {
+  const repo = makeRepo(t);
+  write(repo, 'tests/acceptance/contract.test.mjs', acceptanceTest('root'));
+  write(repo, 'tests/acceptance/runtime/client.test.mjs', acceptanceTest('runtime'));
+  write(repo, 'tests/acceptance/impl/negative-surface.test.mjs', acceptanceTest('impl'));
+  write(repo, 'tests/acceptance/lib/load.mjs', 'export const helper = 1;\n');
+
+  const ok = runGate('acceptance-suite.mjs', ['--repo-root', repo]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /Running 3 acceptance test file\(s\)/);
+  assert.match(ok.stdout, /tests\/acceptance\/runtime\/client\.test\.mjs/);
+  assert.match(ok.stdout, /tests\/acceptance\/impl\/negative-surface\.test\.mjs/);
+  assert.doesNotMatch(ok.stdout, /tests\/acceptance\/lib\/load\.mjs/);
+  assert.match(ok.stdout, /Acceptance test suite passed \(3 file\(s\)\)/);
+
+  write(repo, 'tests/acceptance/impl/negative-surface.test.mjs', acceptanceTest('impl', { fail: true }));
+  const red = runGate('acceptance-suite.mjs', ['--repo-root', repo]);
+  assert.equal(red.status, 1);
+  assert.match(red.stderr, /Acceptance test suite failed/);
+
+  const empty = makeRepo(t);
+  write(empty, 'tests/acceptance/README.md', '# no tests yet\n');
+  const none = runGate('acceptance-suite.mjs', ['--repo-root', empty]);
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /No acceptance tests found/);
+
+  const notDir = makeRepo(t);
+  write(notDir, 'tests/acceptance', 'not a directory\n');
+  const invalid = runGate('acceptance-suite.mjs', ['--repo-root', notDir]);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /not a directory/);
+});
+
 test('acceptance-records accepts Chinese headers, skips a missing report unless required, and rejects a wrong contract count', (t) => {
   const repo = makeRepo(t);
   writeContract(repo, makeCells(73));
