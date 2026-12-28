@@ -1,0 +1,84 @@
+{
+  "schema": "acceptance-upstream-manifest/v1",
+  "fetchedAt": "2026-12-27",
+  "source": "gh api repos/Sxin0v0/obsidian-ignis-rest-api/contents/<path>?ref=a0e793f",
+  "repo": "Sxin0v0/obsidian-ignis-rest-api",
+  "ref": "a0e793f",
+  "files": {
+    "LICENSE": {
+      "sha256": "ee353b42db328b730098f1296e608559b2f92332018393f19375a5be321bfa43",
+      "bytes": 1141,
+      "gitBlobSha": "47f1bb48e7324a11bfda8e69c953a6d002571a04"
+    },
+    "AUTHORS.md": {
+      "sha256": "aaaa7b5917ca7859c972a87e00cc784b558cd036dada2436392025d215105f35",
+      "bytes": 860,
+      "gitBlobSha": "986f1e5c1ae9d2f7b4588331ce3d758302317bfa"
+    },
+    "NOTICE.md": {
+      "sha256": "a48390748ea93dfff456cf740768b1782d2a1f7d12165389496a95ffd46f8c35",
+      "bytes": 527,
+      "gitBlobSha": "005b2c33a0947d61e03b7c39b9e2c1dd4894246b"
+    },
+    "UPSTREAM_LICENSE.md": {
+      "sha256": "0fc28c7ea2f7fd42482cd4f415166306601d057b3ed1988560dafaa01726b57f",
+      "bytes": 1164,
+      "gitBlobSha": "0f88c84cb9cb260cf3b1d04faef38ac22120d9fd"
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "sha256": "e82307bb1275026749f88f2d2f77ca7793d73d48d229248d4ce33cffd9793f26",
+      "bytes": 1239,
+      "gitBlobSha": "d9a608815c97435e98cfbe7c044b5e7ed866ce0a"
+    },
+    "MARKDOWN_PATCH_LICENSE.md": {
+      "sha256": "29890be950553054d8302ad8ec1983e19148679b1164fdf0ed528f2fd573b6b0",
+      "bytes": 1152,
+      "gitBlobSha": "305b98cd4d2280e069fae37b247a0e97bf22d6c2"
+    },
+    "COMPATIBILITY.md": {
+      "sha256": "e250b84b04e629a451870141ac501749a916ff280e05f35269a7a38c1e1f09bf",
+      "bytes": 5064,
+      "gitBlobSha": "8dc2df5e998f0e8e708a7826722d985360d4f5ec"
+    },
+    "tests/config-security.test.js": {
+      "sha256": "0dd59a0b8aeefe1c11a5d3f6c3b5f67d88b1b4846c13019fd5e2884a430cca3f",
+      "bytes": 2076,
+      "gitBlobSha": "7904fb3244b0b2cde0f8db8a923a83ccc388f66b"
+    },
+    "tests/extensions-mcp.test.js": {
+      "sha256": "07407fc147f4ae1260ac0bdcff78ff165963d740bb5bd10d21562d2bdfefa280",
+      "bytes": 1166,
+      "gitBlobSha": "3a35738f50905e0051e58c4a3cb8719887a926b0"
+    },
+    "tests/markdown.test.js": {
+      "sha256": "0b468e49058c0c0459d1f85121ffe46df7ccf684348c03fb7e2262792a77c319",
+      "bytes": 6222,
+      "gitBlobSha": "72aaefb079094f8d7dd39b3015b4d922ed0fc660"
+    },
+    "tests/mcp-rpc.test.js": {
+      "sha256": "78d565f79871691b90175fdc0cfcb12e4a5141fe8726ae1fcc70510dced0540c",
+      "bytes": 2523,
+      "gitBlobSha": "29a7b8cd9434381e5f6038364c6205a6194a0f30"
+    },
+    "tests/raw-body.test.js": {
+      "sha256": "3e43e90a3489492f0aa0019f00b6811ae112228bd90f3a0d2ed0a7845dd314c4",
+      "bytes": 1900,
+      "gitBlobSha": "28efc3eb6f75c2ea266f2fd8e01f84db6a704f03"
+    },
+    "tests/release-layout.test.js": {
+      "sha256": "00e616a127b70806b01c3c9376e6a4728b4de368fd0925a6aae7b682057717a6",
+      "bytes": 713,
+      "gitBlobSha": "072eef9a4d4b61ee448f3d0bc815e13d019ddf7c"
+    },
+    "tests/status-privacy.test.js": {
+      "sha256": "9871b52b9d58ea29bf8d3c2c704126960484fd421d35582533ecaa38b4949ae4",
+      "bytes": 980,
+      "gitBlobSha": "12d7d961d4cc02b55d53dcdfaa6a8d2adcb7bf26"
+    },
+    "tests/vault-search.test.js": {
+      "sha256": "7afa00411cdfb6290b204c6fc1eca3e57aa75a809d119cd7b82ccb1159236887",
+      "bytes": 3563,
+      "gitBlobSha": "3d7e4f34adaaa1a18b708d8a25a73d6ec5d1da0c"
+    }
+  }
+}

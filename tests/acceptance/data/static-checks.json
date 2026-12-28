@@ -1,0 +1,86 @@
+[
+  {
+    "id": "S-MATRIX",
+    "title": "AC 1:1 矩阵完整性（PRD §8.2/§9/§10/§7.1 ↔ 矩阵文档 ↔ 报告）",
+    "acs": ["AC-G6"],
+    "script": "tests/acceptance/matrix.test.mjs"
+  },
+  {
+    "id": "S-CONTRACT",
+    "title": "契约不变量：73/73 格覆盖、无 v2 格、op 唯一、§5 ⇄ §8 一致、上游 18 工具注解保留",
+    "acs": ["AC-G1", "AC-G6"],
+    "script": "tests/acceptance/contract.test.mjs"
+  },
+  {
+    "id": "S-IMPL-CONFORMANCE",
+    "title": "实现 ↔ 契约一致性：实现 catalog 81 ops 与契约 §5/§8 逐 op 一致（cells、MCP、mutating、confirmGate、REST）；仅 fork 存在时运行",
+    "acs": ["AC-G1", "AC-G6", "AC-O13E"],
+    "script": "tests/acceptance/impl-conformance.test.mjs"
+  },
+  {
+    "id": "S-IMPL-NEGATIVE",
+    "title": "实现负向面独立探针：进程内真实路由对 /api/exec、/api/proxy、/exec、/proxy 等 → 40400；capabilities 与 MCP tools/list 无 eval/exec/proxy",
+    "acs": ["AC-O14X", "AC-E8", "AC-O13E"],
+    "script": "tests/acceptance/impl/negative-surface.test.mjs"
+  },
+  {
+    "id": "S-G1-admin-plane",
+    "title": "G1：插件核心与 skill 无直连管理面写调用；`lib/admin.js` 白名单无 exec/proxy 且无通用转发",
+    "acs": ["AC-G1", "AC-G4", "AC-O14X", "AC-E8"],
+    "script": "tests/acceptance/static/scan-g1-admin-plane.mjs"
+  },
+  {
+    "id": "S-G2-hardcoding",
+    "title": "G2：核心代码与核心 skill 无测试 vault/目录/用户名硬编码",
+    "acs": ["AC-G2"],
+    "script": "tests/acceptance/static/scan-g2-hardcoding.mjs"
+  },
+  {
+    "id": "S-G3-source-map",
+    "title": "G3：`docs/research/source-map.md` 与 §8 矩阵逐格一致、ref 可解析、许可证一致、新建格 ≥2 检索证据",
+    "acs": ["AC-G3"],
+    "script": "tests/acceptance/static/check-g3-source-map.mjs"
+  },
+  {
+    "id": "S-G4-secret-scan",
+    "title": "G4/G-C：仓库文本 secret scan 0 命中（未改动的上游文件按 sha256 跳过）",
+    "acs": ["AC-G4"],
+    "script": "tests/acceptance/static/secret-scan.mjs"
+  },
+  {
+    "id": "S-G5-upstream-tests",
+    "title": "G5：上游 8 测试文件未改动且全部通过；上游 LICENSE/署名原样保留",
+    "acs": ["AC-G5", "AC-E7"],
+    "script": "tests/acceptance/static/check-g5-upstream-tests.mjs"
+  },
+  {
+    "id": "S-E1-skill-constraints",
+    "title": "E1：skill 文本不含管理面 URL / 密钥 / 用户硬编码（契约 §9.1）",
+    "acs": ["AC-E1", "AC-G1"],
+    "script": "tests/acceptance/static/scan-g1-admin-plane.mjs"
+  },
+  {
+    "id": "S-E5-MCP",
+    "title": "AC-E5：直连 `/api/ext/local-rest-api/mcp/` 的真实 MCP 会话（initialize → tools/list → tools/call，Bearer）；可选自挂 agent `mcp-config` 做真实 agent 调用并 `--mcp-config null` 清理（403 记为平台限制证据）",
+    "acs": ["AC-E5"],
+    "script": "tests/acceptance/runtime/e5-mcp.mjs"
+  },
+  {
+    "id": "S-ACCEPTANCE-RECORDS",
+    "title": "CI AC-G6 门禁：`docs/acceptance/v1-acceptance-report.md` 覆盖 74 格（73 v1 + O14-X）并被 `scripts/ci/acceptance-records.mjs` 接受",
+    "acs": ["AC-G6"],
+    "script": "tests/acceptance/report.test.mjs（调用 scripts/ci/acceptance-records.mjs）"
+  },
+  {
+    "id": "S-REPORT-integrity",
+    "title": "证据约束：报告 AC 集合与矩阵一致；pass/fail 行必须有证据与日期；blocked 行必须有阻塞项",
+    "acs": ["AC-G6"],
+    "script": "tests/acceptance/report.test.mjs"
+  },
+  {
+    "id": "S-ENV-preflight",
+    "title": "验收环境预检：真实 Ignis + 测试 vault + Multica MCP 是否就绪（只读，不打印密钥）",
+    "acs": ["AC-G6", "AC-E5"],
+    "script": "tests/acceptance/runtime/preflight.mjs"
+  }
+]

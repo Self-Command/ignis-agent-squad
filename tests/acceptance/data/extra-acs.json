@@ -1,0 +1,104 @@
+{
+  "extensions": {
+    "AC-E1": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "Multica skill（`multica skill create/import` + 挂到 agent）；无插件新入口",
+      "checks": ["S-G2-hardcoding", "S-E1-skill-constraints", "R-AC-E1"]
+    },
+    "AC-E2": {
+      "cells": ["O10-R", "O10-Q", "O10-E", "O13-X"],
+      "ops": ["dataview.detect", "dataview.query", "capability.list"],
+      "mechanism": "适配器协议：`adapters/registry.js` 描述符 + companion AdapterHost；v1 内置 Dataview",
+      "checks": ["S-CONTRACT", "R-AC-E2"]
+    },
+    "AC-E3": {
+      "cells": ["O13-R", "O13-Q", "O13-X"],
+      "ops": ["extension.list", "capability.list", "extension.route", "extension.tool"],
+      "mechanism": "ExtensionBridge（`getPublicApi` → `addRoute`/`addMcpTool`）",
+      "checks": ["R-AC-E3"]
+    },
+    "AC-E4": {
+      "cells": ["O12-R", "O12-X"],
+      "ops": ["command.list", "command.execute"],
+      "mechanism": "`command.list` / `command.execute`（白名单 + 只读门 + 交互检测）",
+      "checks": ["R-AC-E4"]
+    },
+    "AC-E5": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "Multica workspace MCP（`ignis`）→ `POST {BASE}/mcp/`；header `Authorization: Bearer ${IGNIS_API_KEY}` + `X-Ignis-Vault`",
+      "checks": ["S-ENV-preflight", "X-E5-1"]
+    },
+    "AC-E6": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "`multica autopilot create/trigger/runs`（引用 skill；插件无新入口）",
+      "checks": ["R-AC-E6"]
+    },
+    "AC-E7": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "Ignis server-plugin 契约：`id: local-rest-api`，挂载 `/api/ext/{pluginId}`，按 vault 启停",
+      "checks": ["S-G5-upstream-tests", "X-G5-1", "R-AC-E7"]
+    },
+    "AC-E8": {
+      "cells": ["O14-X"],
+      "ops": [],
+      "mechanism": "负向：无任意 eval、无 `/api/exec`、`/api/proxy` 代理",
+      "checks": ["S-G1-admin-plane", "S-CONTRACT", "X-NEG-1", "X-NEG-2"]
+    }
+  },
+  "guardrails": {
+    "AC-G1": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "单一入口：全部对象操作经插件 REST/MCP；管理面只经 `lib/admin.js` 固定回环白名单",
+      "checks": ["S-G1-admin-plane", "X-AUDIT-1", "R-AC-G1"]
+    },
+    "AC-G2": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "不按场景固化：canary 扫描核心代码/skill；新业务用法只新增 skill（git diff 为空）",
+      "checks": ["S-G2-hardcoding", "X-G2-1", "R-AC-G2"]
+    },
+    "AC-G3": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "`docs/research/source-map.md` 与 PRD §8 矩阵逐格一致；ref 可解析；许可证一致；新建格 ≥2 检索证据",
+      "checks": ["S-G3-source-map", "X-G3-1"]
+    },
+    "AC-G4": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "统一安全模型：只读门 / 路径门 / 确认门 / 审计 / 密钥隔离（契约 §2、§3）",
+      "checks": [
+        "S-G4-secret-scan",
+        "X-RO-1", "X-RO-2", "X-RO-3",
+        "X-PATH-1", "X-PATH-2", "X-PATH-3", "X-PATH-4",
+        "X-CONFIRM-1", "X-CONFIRM-2", "X-CONFIRM-3",
+        "X-AUDIT-1", "X-AUDIT-2",
+        "X-AUTH-1", "X-SECRET-1",
+        "R-AC-G4"
+      ]
+    },
+    "AC-G5": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "上游 `tests/`（8 文件）原样保留且全部通过",
+      "checks": ["S-G5-upstream-tests", "X-G5-1", "X-DIST-1"]
+    },
+    "AC-G6": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "覆盖不注水：本矩阵 88 行 1:1，报告逐 AC 记录状态与证据",
+      "checks": ["S-MATRIX", "S-REPORT-integrity"]
+    },
+    "AC-G7": {
+      "cells": [],
+      "ops": [],
+      "mechanism": "扩展入口可用：E1–E7 验证通过，新增插件/场景不改核心",
+      "checks": ["R-AC-G7", "R-AC-E1", "R-AC-E3"]
+    }
+  }
+}
