@@ -30,6 +30,17 @@ function resolveVault(plugin, req, explicit) {
   throw makeError('VAULT_AMBIGUOUS', undefined, { hint: 'Supply the vault via X-Ignis-Vault, ?vault=, or the MCP vault argument.' });
 }
 
+// Ops declared `explicitVault` (server.plugins.enable/disable) take an explicit target vault
+// that does not have to be in this plugin's enabled list yet. Omitted → normal §1.3 resolution.
+function explicitVaultTarget(req, input) {
+  const candidates = [input.vaultArg, input.params && input.params.vault, req && req.query ? req.query.vault : undefined];
+  for (const raw of candidates) {
+    if (raw === undefined || raw === null || raw === '') continue;
+    return Array.isArray(raw) ? String(raw[0]) : String(raw);
+  }
+  return undefined;
+}
+
 function logLine(plugin, fields) {
   if (!plugin.ctx || typeof plugin.ctx.log !== 'function') return;
   try {
@@ -85,7 +96,11 @@ async function runOp(plugin, opId, input = {}) {
   try {
     // 2. vault resolution
     if (op.requiresVault) {
-      if (input.vaultName !== undefined) {
+      const explicit = op.explicitVault ? explicitVaultTarget(req, input) : undefined;
+      if (explicit !== undefined) {
+        if (!isVaultNameValid(explicit)) throw makeError('VAULT_NOT_FOUND');
+        vaultId = explicit;
+      } else if (input.vaultName !== undefined) {
         if (!isVaultNameValid(input.vaultName)) {
           throw makeError('INVALID_NAME', 'Vault name is not valid.', { details: { kind: 'vault_name' } });
         }

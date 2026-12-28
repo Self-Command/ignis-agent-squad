@@ -110,12 +110,18 @@ function dumpScalar(v) {
   if (v === undefined) return 'null';
   return JSON.stringify(v);
 }
+function isEmptyCollection(v) {
+  return Array.isArray(v) ? v.length === 0 : (!!v && typeof v === 'object' && Object.keys(v).length === 0);
+}
 function dumpYaml(value, indent = 0) {
   const pad = ' '.repeat(indent);
   if (Array.isArray(value)) {
     if (value.length === 0) return `${pad}[]`;
     return value.map((v) => {
-      if (v && typeof v === 'object') return `${pad}-\n${dumpYaml(v, indent + 2)}`;
+      if (v && typeof v === 'object') {
+        if (isEmptyCollection(v)) return `${pad}- ${Array.isArray(v) ? '[]' : '{}'}`;
+        return `${pad}-\n${dumpYaml(v, indent + 2)}`;
+      }
       return `${pad}- ${dumpScalar(v)}`;
     }).join('\n');
   }
@@ -124,7 +130,11 @@ function dumpYaml(value, indent = 0) {
     if (!entries.length) return `${pad}{}`;
     return entries.map(([k, v]) => {
       const key = /^[A-Za-z0-9_.-]+$/.test(k) ? k : JSON.stringify(k);
-      if (v && typeof v === 'object') return `${pad}${key}:\n${dumpYaml(v, indent + 2)}`;
+      if (v && typeof v === 'object') {
+        // An empty collection must stay on the key's line; a bare `key:\n  []` is not parseable by parseYaml.
+        if (isEmptyCollection(v)) return `${pad}${key}: ${Array.isArray(v) ? '[]' : '{}'}`;
+        return `${pad}${key}:\n${dumpYaml(v, indent + 2)}`;
+      }
       return `${pad}${key}: ${dumpScalar(v)}`;
     }).join('\n');
   }
