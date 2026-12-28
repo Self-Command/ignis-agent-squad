@@ -37,13 +37,13 @@ Workflow `CI`（`.github/workflows/ci.yml`，`ci-failure-alert.yml` 监听该名
 
 - **pre-fork 状态**：插件 fork 目录（或 `skills/`、验收报告、`tests/acceptance/`）尚不存在时，对应门禁打印 notice 并跳过；目录出现后即自动严格执行（`tests/acceptance/` 存在但没有任何测试文件同样失败）。DEV-152 / DEV-153 / DEV-154 合入后按实际文件布局校准脚本常量（见 §9）。
 - **验收记录门禁**：报告存在后，PR 阶段要求 74 行齐全且证据非占位（FAIL/BLOCKED 照实记录不阻塞 PR）；`Release` workflow 以 `--require-report --require-pass` 运行，任一非 PASS 即阻止发布。
-- **启用 required checks**：当前 branch protection 已要求上表 9 个既有 check（`PR title lint` + 8 个 CI 检查，verified 2026-12-27）；新增 `Acceptance suite` 需 Operator 在 GitHub → Settings → Branches → `main` → Edit → Require status checks 加入（🔶 待 Operator 操作）。
+- **启用 required checks**：当前 branch protection 已要求上表全部 10 个 check（`PR title lint` + 9 个 CI 检查，含 `Acceptance suite`；`Provisioning script tests` 未列入 required，verified 2026-12-28）。
 
 ## 3. 发布前检查（preflight — 全勾才发）
 
 - [ ] `main` 最新提交的 `CI` 全绿；无未处理的 quarantine/flake。
 - [ ] 发布 PR 已由 Operator 合并（带 1 个 approval）。
-- [ ] 版本：发布 PR 已将 `plugins/obsidian-ignis-rest-api/package.json` 与 `server-plugin/obsidian/manifest.json` 的 `version` 升为同一 SemVer（由 Conventional Commits 推导：feat→minor、fix→patch、breaking→major）。
+- [ ] 版本：发布 PR 已将 `plugins/obsidian-ignis-rest-api/package.json` 与 `server-plugin/obsidian/manifest.json` 的 `version` 升为同一 SemVer（由 Conventional Commits 推导：feat→minor、fix→patch、breaking→major），并将根 `CHANGELOG.md` 的 `[Unreleased]` 切为 `[X.Y.Z] - YYYY-MM-DD`（留新的空 `[Unreleased]`）。
 - [ ] 已按发布视角审阅 `git log v<prev>..main --oneline`：列出新配置键、审计/文件布局变化、安全门变化；v1 无数据库迁移。
 - [ ] 验收报告 74/74 且全部 PASS：`node scripts/ci/acceptance-records.mjs --require-report --require-pass`。
 - [ ] **回滚行已贴到 issue**（模板 §6），且备份路径已确认（§5.1）。
@@ -147,13 +147,13 @@ Watching 30 min: <观察项>
 - 事故进行中、回滚未收尾、或发布后 30 分钟无人可盯 → 不发布。
 - 规则是"有人能响应时才发"，不是按星期几判断。
 
-## 9. 当前状态与待校准项（2026-12-27）
+## 9. 当前状态与待校准项（2026-12-27，更新 2026-12-28）
 
 - 🔶 **DEV-152 插件 fork 未合入**：`Upstream tests`、`Fork tests`、`Plugin syntax check`、`Companion dist == src`、`Hardcode and skill scan` 在 fork 目录不存在时打印 notice 并跳过；fork 合入后自动生效。路径/文件名常量（`server-plugin/obsidian/src/companion.js` → `dist/obsidian-local-rest-api.js`、上游 8 个测试文件名）需按 DEV-152 实际布局校准。
 - 🔶 **上游 8 测试**：对真实上游快照（`Sxin0v0/obsidian-ignis-rest-api@a0e793f`）本地 Windows 运行 `scripts/ci/upstream-tests.mjs`：41/42 通过；唯一失败为 `tests/config-security.test.js:37` 的 POSIX `0600` 权限断言（Windows 不保留 chmod 位）。Linux CI（ubuntu-latest + Node 22）预期通过，待首次 CI 运行确认。
 - ✅ **门禁自测**：`node --test scripts/ci/tests/*.test.mjs` 本地 11/11 通过；4 个 workflow 文件通过 actionlint v1.7.12。
-- 🔶 **`Release` workflow**：未实际执行过（无 tag/版本、fork 未合入）；`npm run build` 产物与 draft release 创建待首次发布验证。
+- 🔶 **`Release` workflow**：尚未实际运行（无 tag/release）。2026-12-28（DEV-177）已将 `manifest.json` 对齐到 1.1.0 并切 `CHANGELOG` `[1.1.0]`；`scripts/build-release.sh` 的打包清单与 `SHA256SUMS` 已按同等步骤在本机核对（`sha256sum -c` OK），`npm run build` 与 draft release 创建待 Operator 首次触发验证。
 - 🔶 **§5.2 smoke 与 §5.5 回滚**：未在真实 Ignis 实例演练（属 @filter 验收范围）。
-- 🔶 **Branch protection**：已要求 9 个既有 check（`PR title lint` + §2 的 8 个 CI 检查，verified 2026-12-27）；新增 `Acceptance suite` 待 Operator 加入 required status checks。
-- 🔶 **验收套件门禁**：`tests/acceptance/` 目前在 PR #9（DEV-153）；合入前 `Acceptance suite` 打印 notice 跳过，合入后自动严格执行。本机在 PR #9 + PR #10 合并树 69/69 通过（2026-12-27）。
-- 🔶 **验收报告路径与格式**：本 runbook 约定 `docs/acceptance/v1-acceptance-report.md`，表格表头支持 `Cell/Result/Evidence` 或 `格/结果/证据`；若 DEV-153 产出路径不同，校准 `scripts/ci/acceptance-records.mjs` 默认路径或 workflow 参数。
+- ✅ **Branch protection**：已要求 §2 全部 10 个 check（`PR title lint` + 9 个 CI 检查，含 `Acceptance suite`；verified 2026-12-28，`gh api` 读取）。
+- ✅ **验收套件门禁**：`tests/acceptance/` 已在 `main`；`Acceptance suite` 在 `main` `b429964` 通过（verified 2026-12-28）。
+- ✅ **验收报告路径与格式**：`docs/acceptance/v1-acceptance-report.md` 与 `scripts/ci/acceptance-records.mjs` 默认路径一致，74/74 PASS（verified 2026-12-28，`--require-report --require-pass`）。

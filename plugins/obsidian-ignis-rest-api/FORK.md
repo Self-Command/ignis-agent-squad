@@ -18,6 +18,10 @@ The repository snapshot keeps upstream files unchanged except the five seams
 below. Everything else is additive (new files under `server-plugin/lib/`,
 `server-plugin/obsidian/src/`, `tests-v1/`, `FORK.md`).
 
+Release versioning adds one non-code deviation: `server-plugin/obsidian/manifest.json`
+keeps the fork version (`1.1.0`) in sync with `package.json`, so the `Release`
+workflow's version gate passes.
+
 ## Upstream files changed at the five seams
 
 | Seam | File | Change |
@@ -99,7 +103,7 @@ Run upstream tests on Linux for AC-G5 sign-off.
 ## Sync procedure (manual, on demand)
 
 1. `git fetch` upstream tag (e.g. `v1.0.x`) and diff against the pinned commit.
-2. Replay upstream changes onto the four seam files (`index.js`, `routes.js`, `mcp.js`, `config.js`) — everything else in `server-plugin/` should merge cleanly because it is untouched.
+2. Replay upstream changes onto the four seam files (`index.js`, `routes.js`, `mcp.js`, `config.js`) — everything else in `server-plugin/` should merge cleanly because it is untouched — then set `server-plugin/obsidian/manifest.json` `version` to the fork version.
 3. If upstream changed `obsidian/dist/`, compare against `obsidian/src/companion.js` by hand and port new RPC methods into the source, then run `npm run build:companion`.
 4. Run `npm test` (upstream 8 files) and `npm run test:v1`; both must pass on Linux.
 5. Update the pin table above and the CHANGELOG.
