@@ -203,9 +203,12 @@ class MiniRouter {
         if (!proceeded) break;
         let nextCalled = false;
         let nextArg = null;
-        const next = (e) => { nextCalled = true; if (e) nextArg = e; };
+        let resolveNext = null;
+        const nextWait = new Promise((resolve) => { resolveNext = resolve; });
+        const next = (e) => { nextCalled = true; if (e) nextArg = e; resolveNext(); };
         const ret = fn(req, res, next);
         if (ret && typeof ret.then === 'function') await ret;
+        else if (!nextCalled && !res.sent) await nextWait;
         if (nextArg) throw nextArg;
         proceeded = nextCalled;
       }

@@ -145,26 +145,30 @@ function registerServerOps() {
   async function setServerPlugin(c, enabled) {
     const id = c.params.id;
     if (typeof id !== 'string' || !id) throw validationError('id', 'required');
+    const vault = c.vaultId;
+    if (!vault) throw validationError('vault', 'required');
     const list = await c.plugin.admin.pluginsList(c.req);
     if (!list.some((p) => p && p.id === id)) throw makeError('PLUGIN_NOT_FOUND', `Server plugin not found: ${id}`);
-    if (enabled) await c.plugin.admin.pluginEnable(id, c.vaultId, c.req);
-    else await c.plugin.admin.pluginDisable(id, c.vaultId, c.req);
-    return { ok: true, id, vault: c.vaultId, enabled: !!enabled };
+    // The target vault is not required to be enabled for this plugin yet; it must exist in Ignis.
+    await c.plugin.admin.vaultInfo(vault, c.req);
+    if (enabled) await c.plugin.admin.pluginEnable(id, vault, c.req);
+    else await c.plugin.admin.pluginDisable(id, vault, c.req);
+    return { ok: true, id, vault, enabled: !!enabled };
   }
 
   define({
     op: 'server.plugins.enable', cells: ['O14-W'], rest: { method: 'POST', path: '/server/plugins/{id}/enable' }, mcp: 'server_plugin_enable',
-    mcpDescription: 'Enable an Ignis server plugin for the resolved vault.',
+    mcpDescription: 'Enable an Ignis server plugin for the target vault (explicit vault, or the resolved vault when omitted).',
     mcpSchema: { type: 'object', properties: { vault: { type: 'string' }, id: { type: 'string' } }, required: ['id'], additionalProperties: false },
-    mutating: true, idempotent: true, admin: true, pathScopes: [],
+    mutating: true, idempotent: true, admin: true, explicitVault: true, pathScopes: [],
     handler: (c) => setServerPlugin(c, true),
   });
 
   define({
     op: 'server.plugins.disable', cells: ['O14-W'], rest: { method: 'POST', path: '/server/plugins/{id}/disable' }, mcp: 'server_plugin_disable',
-    mcpDescription: 'Disable an Ignis server plugin for the resolved vault.',
+    mcpDescription: 'Disable an Ignis server plugin for the target vault (explicit vault, or the resolved vault when omitted).',
     mcpSchema: { type: 'object', properties: { vault: { type: 'string' }, id: { type: 'string' } }, required: ['id'], additionalProperties: false },
-    mutating: true, idempotent: true, admin: true, pathScopes: [],
+    mutating: true, idempotent: true, admin: true, explicitVault: true, pathScopes: [],
     handler: (c) => setServerPlugin(c, false),
   });
 }
