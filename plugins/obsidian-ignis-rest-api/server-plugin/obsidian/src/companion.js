@@ -188,6 +188,14 @@ class IgnisLocalRestApiBridge extends Plugin {
         } catch (e) {
           throw codedError('INVALID_DQL', e && e.message ? e.message : 'Invalid DQL query', 400);
         }
+        // Dataview 0.5.x api.query() resolves to a Result wrapper { successful, value }.
+        if (raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'successful')) {
+          if (raw.successful === false) {
+            const msg = raw.value instanceof Error ? raw.value.message : (typeof raw.value === 'string' ? raw.value : 'Invalid DQL query');
+            throw codedError('INVALID_DQL', msg, 400);
+          }
+          raw = raw.value;
+        }
         if (!raw || typeof raw !== 'object') return { type: 'unknown', values: [] };
         if (raw.type === 'table' || Array.isArray(raw.headers) || Array.isArray(raw.values)) {
           if (Array.isArray(raw.values) && !Array.isArray(raw.headers)) {
@@ -366,11 +374,48 @@ class IgnisLocalRestApiBridge extends Plugin {
       const file = this.file(p.path);
       const bases = this.app.internalPlugins?.getPluginById?.('bases')?.instance || this.app.internalPlugins?.plugins?.bases?.instance || this.app.plugins?.plugins?.bases;
       const api = bases?.api || bases;
-      if (!api || typeof api.query !== 'function') throw codedError('PLUGIN_NOT_ENABLED', 'Bases runtime is not available', 503);
-      const raw = await api.query(file, p.view, { limit: p.limit, offset: p.offset });
-      const rows = Array.isArray(raw?.rows) ? raw.rows : (Array.isArray(raw?.values) ? raw.values : []);
-      const columns = Array.isArray(raw?.columns) ? raw.columns : (rows[0] ? Object.keys(rows[0]).map((key) => ({ key })) : []);
-      return { columns, rows, total: Number.isInteger(raw?.total) ? raw.total : null };
+      if (api && typeof api.query === 'function') {
+        const raw = await api.query(file, p.view, { limit: p.limit, offset: p.offset });
+        const rows = Array.isArray(raw?.rows) ? raw.rows : (Array.isArray(raw?.values) ? raw.values : []);
+        const columns = Array.isArray(raw?.columns) ? raw.columns : (rows[0] ? Object.keys(rows[0]).map((key) => ({ key })) : []);
+        return { columns, rows, total: Number.isInteger(raw?.total) ? raw.total : null };
+      }
+      // Obsidian 1.15.x core Bases exposes no public api.query(); it registers the
+      // `base:query` CLI handler on app.cli, callable through window.handleCli(argv).
+      const cliHandlers = this.app.cli?.handlers;
+      const cliCall = typeof window !== 'undefined' && typeof window.handleCli === 'function' ? window.handleCli : null;
+      if (!cliCall || !(cliHandlers && typeof cliHandlers.has === 'function' && cliHandlers.has('base:query'))) {
+        throw codedError('PLUGIN_NOT_ENABLED', 'Bases runtime is not available', 503);
+      }
+      let text;
+      try {
+        text = await cliCall(['base:query', `path=${p.path}`, `view=${p.view || ''}`, 'format=json']);
+      } catch (e) {
+        const msg = String(e instanceof Error ? e.message : e);
+        if (/not found|no views/i.test(msg)) throw Object.assign(new Error(msg), { statusCode: 404 });
+        throw Object.assign(new Error(`Bases query failed: ${msg}`), { statusCode: 500 });
+      }
+      let allRows;
+      try {
+        allRows = JSON.parse(String(text ?? '[]'));
+      } catch {
+        throw Object.assign(new Error('Bases query returned invalid JSON'), { statusCode: 500 });
+      }
+      if (!Array.isArray(allRows)) allRows = [];
+      const keys = [];
+      for (const row of allRows) {
+        for (const k of Object.keys(row || {})) {
+          if (k !== 'path' && !keys.includes(k)) keys.push(k);
+        }
+      }
+      const offset = Math.max(0, Number.isInteger(p.offset) ? p.offset : 0);
+      const limit = Number.isInteger(p.limit) && p.limit > 0 ? p.limit : allRows.length;
+      const rows = allRows.slice(offset, offset + limit).map((row) => {
+        const out = {};
+        for (const k of keys) out[k] = row && row[k] !== undefined ? row[k] : null;
+        return out;
+      });
+      return { columns: keys.map((key) => ({ key, label: key })), rows, total: allRows.length };
     }
     if (method === 'extension.route') {
       const route = this.routes.get(p.routeId); if (!route) throw new Error(`Extension route not registered: ${p.routeId}`);

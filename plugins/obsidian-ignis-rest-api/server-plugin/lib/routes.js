@@ -18,7 +18,13 @@ function rawBody(req,res,next){
   // Ignis mounts express.json() before server-plugin routers. Preserve an already
   // parsed JSON body, but do not mistake Express's empty-object placeholder for
   // a parsed text/binary body. Non-JSON streams must still be read here.
-  if(isJsonContentType(ct)&&req.body!==undefined)return next();
+  // body-parser assigns req.body = {} before it checks Content-Type, so a vendor
+  // "+json" media type that express.json() did not parse also leaves an empty
+  // placeholder while the request stream is still unread.
+  if(isJsonContentType(ct)&&req.body!==undefined){
+    const placeholder=!!req.body&&typeof req.body==='object'&&!Array.isArray(req.body)&&!Buffer.isBuffer(req.body)&&!Object.keys(req.body).length;
+    if(!placeholder||req.readableEnded)return next();
+  }
   const rawLength=req.get?.('Content-Length')??req.headers?.['content-length'];
   const declared=rawLength==null||rawLength===''?null:Number(rawLength);
   if(Number.isFinite(declared)&&declared>MAX_RAW_BODY_BYTES)return res.status(413).json({message:'Request body too large',errorCode:41300});
@@ -44,7 +50,7 @@ function targetHeaders(req){const type=req.get('Target-Type'),target=req.get('Ta
 function parseHeaderTargetV2(h){if(h.targetType==='heading'){let raw=h.target;try{raw=decodeURIComponent(raw);}catch{}let value;try{value=JSON.parse(raw);}catch{throw apiError(ERROR_CODES.InvalidTargetHeader,'For version 2 a heading Target header must be a percent-encoded JSON array.');}if(!(value===null||(Array.isArray(value)&&value.every((x)=>typeof x==='string'))))throw apiError(ERROR_CODES.InvalidTargetHeader);return{targetType:'heading',target:value};}let value=h.target;try{value=decodeURIComponent(value);}catch{}return{targetType:h.targetType,target:value};}
 function parseWithin(req){const raw=req.get('Within');if(raw==null)return undefined;if(!/^-?\d+$/.test(raw))throw apiError(ERROR_CODES.InvalidWithinHeader);return Number(raw);}
 function bodyIsJson(req){const ct=requestContentType(req);return ct==='application/json'||ct===CONTENT.patch||ct===CONTENT.jsonlogic||ct.endsWith('+json');}
-function jsonBody(req){if(!bodyIsJson(req))return req.body;if(!Buffer.isBuffer(req.body))return req.body;try{return JSON.parse(req.body.toString('utf8'));}catch{throw apiError(ERROR_CODES.InvalidContentForContentType,'Request body is not valid JSON.');}}
+function jsonBody(req){if(!bodyIsJson(req))return req.body;if(!Buffer.isBuffer(req.body))return req.body;try{return JSON.parse(req.body.toString('utf8'));}catch{throw makeError('INVALID_JSON','Request body is not valid JSON.');}}
 function requestContentType(req){return String(req.get('Content-Type')||'').split(';')[0].trim().toLowerCase();}
 function serializeBody(req){if(Buffer.isBuffer(req.body))return{encoding:'base64',data:req.body.toString('base64')};return{encoding:'json',data:req.body};}
 function rootStatusPayload(plugin,{authenticated=false,enabledVaults,apiExtensions}={}){
@@ -251,6 +257,7 @@ function mountRoutes(router,plugin){const{service,config,ctx,extensions}=plugin;
     const isJson=typeof req.is==='function'?req.is('application/json'):ct==='application/json';
     if(ct!==CONTENT.jsonlogic&&!isJson)throw apiError(ERROR_CODES.InvalidContentType,`Expected ${CONTENT.jsonlogic}.`);
     const parsed=jsonBody(req);
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw makeError('INVALID_JSON','Request body must be a JSON object.');
     return{query:parsed,pathPrefix:q(req).pathPrefix,limit:q(req).limit,offset:q(req).offset};
   }));
   router.post('/search/files',restRoute('attachment.search',req=>{const b=bodyJsonObject(req);return{query:b.query,pathPrefix:b.pathPrefix,extensions:b.extensions,includeDirectories:b.includeDirectories,limit:b.limit,offset:b.offset};}));
@@ -318,8 +325,8 @@ function mountRoutes(router,plugin){const{service,config,ctx,extensions}=plugin;
   router.get('/server/settings',restRoute('server.settings.get',()=>({})));
   router.patch('/server/settings',restRoute('server.settings.update',req=>{const b=bodyJsonObject(req);return{settings:b.settings};}));
   router.get('/server/plugins',restRoute('server.plugins.list',req=>({limit:q(req).limit,offset:q(req).offset})));
-  router.post('/server/plugins/:id/enable',restRoute('server.plugins.enable',req=>({id:req.params.id})));
-  router.post('/server/plugins/:id/disable',restRoute('server.plugins.disable',req=>({id:req.params.id})));
+  router.post('/server/plugins/:id/enable',restRoute('server.plugins.enable',req=>({id:req.params.id,vault:q(req).vault})));
+  router.post('/server/plugins/:id/disable',restRoute('server.plugins.disable',req=>({id:req.params.id,vault:q(req).vault})));
 
   // ---- O15 Trash ----
   router.get('/trash',restRoute('trash.list',req=>({limit:q(req).limit,offset:q(req).offset})));
@@ -372,7 +379,7 @@ function mountRoutes(router,plugin){const{service,config,ctx,extensions}=plugin;
       if(method==='GET'||method==='HEAD'){
         if(active){
           const opId=isHtml?'ui.render':isMap?'note.document_map':'note.read';
-          const result=await engineLib.runOp(plugin,opId,{...legacy,parse:()=>({path:'',__accept:isNote?'note':'raw',__version:safeParsePatchVersion(req)}),resolveTarget});
+          const result=await engineLib.runOp(plugin,opId,{...legacy,parse:()=>({path:'',__accept:isNote?'note':'raw',__version:safeParsePatchVersion(req),__scope:req.get('Target-Scope')||undefined}),resolveTarget});
           return sendRestResult(res,opId,result,req,plugin);
         }
         const resolved=await resolveFileAndTarget(plugin,vaultId,segments,{allowMissingWhole:false});
@@ -384,7 +391,7 @@ function mountRoutes(router,plugin){const{service,config,ctx,extensions}=plugin;
         else if(isMap)opId='note.document_map';
         else if(isNote)opId='note.read';
         else opId=isTextPath(resolved.filePath)?'note.read':'attachment.read';
-        const params={path:resolved.filePath,__accept:isNote?'note':'raw',__version:safeParsePatchVersion(req),__resolved:resolved};
+        const params={path:resolved.filePath,__accept:isNote?'note':'raw',__version:safeParsePatchVersion(req),__resolved:resolved,__scope:req.get('Target-Scope')||undefined};
         if(opId==='folder.list'){params.limit=q(req).limit;params.offset=q(req).offset;}
         if(opId==='ui.render')params.path=resolved.filePath;
         const result=await engineLib.runOp(plugin,opId,{...legacy,params});

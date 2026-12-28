@@ -6,6 +6,13 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 
 ## [Unreleased]
 
+### Fixed
+
+- `POST /search` with the contract media type `application/vnd.olrapi.jsonlogic+json` now evaluates the real request body. Ignis's Express JSON middleware leaves `req.body` as an empty-object placeholder for vendor `+json` types, which previously made every rule return `[]`. Malformed or non-object bodies return `400 40094 INVALID_JSON` instead of a silent `[]`; the same raw-body fix covers `application/vnd.olrapi.patch-instruction+json` PATCH bodies.
+- Removing the last frontmatter tag (`tag.remove`) no longer writes unparseable YAML: empty arrays/objects are serialized inline (`tags: []`, `key: {}`) instead of `key:\n  []`. The same fix keeps `property.set` with `[]`/`{}` values readable (`yaml.js` is now the fifth upstream-file seam — see `FORK.md`).
+- REST targeted reads (`GET /vault/{path}/heading|block|frontmatter` and the `/active` alias) forward `Target-Scope` (`content` / `marker` / `markerAndContent`), matching MCP `vault_read` `scope`.
+- `vault.create` enables `local-rest-api` for the new vault so it appears in `GET /vaults` and is manageable through the API (AC-O1W). `server.plugins.enable` / `server.plugins.disable` accept an explicit target vault via `?vault=` or the MCP `vault` argument, even when that vault is not yet in the plugin's enabled list.
+
 ### Security
 
 - Every operation now runs one guard pipeline before its handler: Bearer auth → vault resolution → read-only gate → parameter validation → path gate → confirm gate → feature policy gate → audit → handler. New operations inherit every gate by registering in the Operation Catalog.
@@ -46,6 +53,13 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 - Audit export: `GET /audit` (with `format=json` or `format=jsonl`) and MCP `audit_list`, filterable by `op`, `vault`, `phase`, `outcome`, `requestId`, `from`, and `to`.
 - Structured patch and document-map support via the preserved upstream routes, plus `ifMatch` on `property.set`, `property.add`, and `property.delete`.
 - New response headers: `X-Request-Id`, `X-Needs-Reload`, `X-Links-Rewritten`, `X-Link-Warnings`, `X-Awaiting-User-Interaction`, and pagination headers.
+
+### Fixed
+
+- Browser companion `dataview.query`: unwrap the Dataview 0.5.x `api.query()` Result wrapper `{ successful, value }` (a failed Result now maps to `40091` / `INVALID_DQL` instead of silently returning an empty result).
+- Browser companion `bases.query`: Obsidian 1.15.x core Bases exposes no public `api.query()`; when that method is absent the companion now invokes the plugin's registered `base:query` CLI handler through `window.handleCli` and maps its JSON rows to `{ columns, rows, total }`, so `POST /base/query` and `GET /base/export` return real view rows instead of `503` / `50303`. Real-runtime behaviour pinned by `tests-v1/companion-adapters.test.js`.
+- `vault.rename` now migrates the plugin's `enabledVaults` list across a rename (disable the old id before Ignis moves the directory, enable the new id after, roll the old id back if the rename fails; `defaultVault` follows the rename). Previously the renamed vault stayed unreadable (`40401 not enabled`) until `server.plugins.enable?vault=<new>` or a restart, because Ignis `/api/vault/rename` only moves the directory.
+- `vault.delete` now removes the vault from `enabledVaults` before Ignis removes the directory (and re-enables it if the remove fails; clears `defaultVault` when it named the deleted vault). Previously the deleted vault stayed in `GET /vaults` until a plugin restart. Pinned by `tests-v1/vault-lifecycle-enabled.test.js`.
 
 ### Documentation
 
