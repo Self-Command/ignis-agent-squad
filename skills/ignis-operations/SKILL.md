@@ -191,7 +191,7 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
   - `vault_move`：`allowBrokenLinks`
 - 新工具的 schema 在 `tools/list` 中完整声明（如 `folder_delete` 的 `confirm`/`recursive`/`permanent`、`trash_purge` 的 `confirm`、`folder_move` 的 `overwrite`/`allowBrokenLinks`）。
 - 同一参数在 REST 与 MCP 语义相同（REST 走查询参数/请求头，MCP 走工具参数）；按 `additionalProperties:false` 严格校验的客户端也能看到并传入上述参数。
-- 分页：新列表工具返回 `{items, total, limit, offset, hasMore}`；上游工具保留原形状（如 `{files}`、`{tags}`、`{commands}`），分页信息在 `_meta.pagination`（MCP）或 `X-Total-Count`/`X-Has-More` 响应头（REST）。
+- 分页：新列表工具返回 `{items, total, limit, offset, hasMore}`；上游工具保留原形状（如 `{files}`、`{tags}`、`{commands}`），`search_simple` / `search_query` 的 MCP 结果包装为 `{ items: [...] }`；分页信息在 `_meta.pagination`（MCP）或 `X-Total-Count`/`X-Has-More` 响应头（REST）。
 
 ## 安全门：调用前检查
 
@@ -268,7 +268,7 @@ description: 通过 local-rest-api 插件的 MCP 工具操作 Ignis（Obsidian w
 
 - 全文：`search_simple { query, contextLength?, pathPrefix?, limit?, offset? }`（O3-Q / O2-Q）。
 - 结构化：`search_query { query, pathPrefix?, limit?, offset? }`，`query` 为 JsonLogic 对象；变量形状如 `{"==": [{"var": "frontmatter.<key>"}, "<value>"]}`、`{"in": ["<tag>", {"var": "tags"}]}`、`{"in": ["<path>", {"var": "backlinks"}]}`（O5-Q / O6-Q / O7-Q）。
-- 分页：看 `_meta.pagination.hasMore`，用 `offset` 翻页；`limit` 超上限 → `40091`。
+- 分页：看 `_meta.pagination.hasMore`，用 `offset` 翻页；`limit` 超上限 → `40091`。结果在 `structuredContent.items`（均为 `{ items: [...] }`，`structuredContent` 恒为 JSON 对象）。
 
 ### 数据库报表（O9-Q, O9-E, O10-Q）
 
