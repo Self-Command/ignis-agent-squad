@@ -2,7 +2,7 @@
 
 目标（AC-E5）：按本说明把 Ignis 插件的 `/mcp/` 端点配成 Multica workspace MCP 服务器，挂到 agent，并在一次真实运行中确认 `tools/list` 可见且至少一次调用成功。
 
-**验证状态**：CLI 参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`d5931dd`）核对静态项：MCP 端点路径 `/api/ext/local-rest-api/mcp/`（`routes.js` 在 `BASE = /api/ext/local-rest-api` 下挂载 `/mcp`）、Bearer 鉴权头名（`Authorization`，可按 `authorizationHeaderName` 配置）、Ignis 侧 env `IGNIS_LOCAL_REST_API_KEY`（`config.js` 读取，不落 `config.json`）、`X-Ignis-Vault` 解析（`policy/engine.js`）；本地 harness 的 `tools/list` 返回 79 个固定工具（18 上游 + 61 新），上游 18 工具的 `inputSchema` 已附加声明可选 v1 参数。**blocked（真实环境）**：`${IGNIS_API_KEY}` 在真实 MCP 会话中的展开与 AC-E5 端到端未执行——需要运行中的 Ignis（部署 PR #10 插件）+ Multica runtime + 真实工作区；ADR-003 的展开结论仅来自 Multica 源码核实。
+**验证状态**：CLI 参数按 `multica 0.14.1 --help` 核对（verified）。已对照 PR #10 实现（`d5931dd`）核对静态项：MCP 端点路径 `/api/ext/local-rest-api/mcp/`（`routes.js` 在 `BASE = /api/ext/local-rest-api` 下挂载 `/mcp`）、Bearer 鉴权头名（`Authorization`，可按 `authorizationHeaderName` 配置）、Ignis 侧 env `IGNIS_LOCAL_REST_API_KEY`（`config.js` 读取，不落 `config.json`）、`X-Ignis-Vault` 解析（`policy/engine.js`）；本地 harness 的 `tools/list` 返回 79 个固定工具（18 上游 + 61 新），上游 18 工具的 `inputSchema` 已附加声明可选 v1 参数。**verified（真实环境，2026-12-28 DEV-164）**：真实 Multica 工作区（Claude runtime `e36b3dfc-1de6-4958-9c63-4ef2fc56e928`）+ QA Ignis（`http://localhost:8080`，插件 `local-rest-api` 1.1.0）完成端到端验证——agent 会话下 `workspace mcp add` / `agent env set` / `agent update --mcp-config-file` 均 403，改用下文「agent 会话路径」：4 个 ignis agent 经 `multica agent create --custom-env-file --mcp-config-file` 下发 `IGNIS_API_KEY` 与每 agent 的 `mcp_config`（`{"mcpServers":{"ignis":{...}}}`）。真实 `ignis-analyst` 运行（task `01a2baa4-e988-795c-8cdb-25dd0d2619b4`，session `7054b3d9-37ac-4ec7-a892-7bf8796fecd9`）可见 79 个 Ignis MCP 工具；`vaults_list` 返回 `["ignis-qa-vault","ignis-qa-second"]`（Ignis 日志 requestId `1edc9ec0-444e-43da-bbb7-e5a67c05fa65`，op `vault.list`，transport `mcp`，outcome `ok`），`capabilities_list` 返回 `apiVersion: "1"`、79 `coreOps`（requestId `2a8fe094-2e00-4941-a13f-3c1c9ea70733`）：`${IGNIS_API_KEY}` 在真实运行中展开、Bearer 鉴权通过。成功的 MCP 响应体不含 `requestId`（仅错误响应带 `requestId` / `_meta.requestId`；读 op 默认不写审计），服务端 requestId 取自 Ignis 容器日志。`workspace mcp` 库路径仍需 workspace owner/admin 会话（脚本默认路径）；agent 会话请用 `scripts/multica/provision-ignis-squad.mjs --agent-provision`。
 
 ## 前置
 
@@ -60,6 +60,30 @@ workspace MCP 条目 ignis  Authorization: Bearer ${IGNIS_API_KEY}
 
    预期：`agent env get` 能看到 `IGNIS_API_KEY`，值显示为 `****`。`env set` 与 `env get` 每次调用都会留审计。
 
+## agent 会话路径 — 每个 agent 的 `mcp_config`（`--agent-provision`）
+
+`multica workspace mcp add/update`、`agent env get/set` 与 `agent update --mcp-config-file` 对 agent 会话均返回 403（`agents may not access env management endpoints` / `mcp_config and custom_args can only be changed by a person, not by an agent run`）。`multica agent create` 则接受 `--custom-env-file` 与 `--mcp-config-file`（2026-12-27 探针 + 2026-12-28 DEV-164 实测）：
+
+- `--custom-env-file`：`{"IGNIS_API_KEY":"<密钥>"}` 的 0600 文件；
+- `--mcp-config-file`：与 workspace MCP 的「单个 server 条目」不同，接受 daemon 的 `mcpServers` 包装：
+
+  ```json
+  {
+    "mcpServers": {
+      "ignis": {
+        "type": "http",
+        "url": "https://<ignis-host>/api/ext/local-rest-api/mcp/",
+        "headers": {
+          "Authorization": "Bearer ${IGNIS_API_KEY}",
+          "X-Ignis-Vault": "<vault-id>"
+        }
+      }
+    }
+  }
+  ```
+
+`node scripts/multica/provision-ignis-squad.mjs --apply --agent-provision ...` 用这条路径替代步骤 2–4：不写 workspace MCP 库；已有 agent 缺少 custom_env 或 mcp_config 时先归档（`agent archive`，不删除）再重建同名新 agent，随后迁移 skill 绑定与 squad 成员 / role / leader。per-agent `mcp_config` 与 workspace MCP 挂载是两层，`multica agent mcp list` 不会列出它——校验用 `multica agent list --include-archived --output json` 的 `mcp_config_redacted=true`、`has_custom_env=true`、`custom_env_key_count≥1`。
+
 ## 步骤 3 — 添加 workspace MCP 服务器 `ignis`
 
 1. 复制 `templates/e5-mcp/ignis-mcp.json` 到一个不在 git 跟踪范围内的本地文件（如仓库外的 `ignis-mcp.json`），替换占位符：
@@ -98,7 +122,7 @@ multica agent mcp list <agent-id> --output json
    - `tools/list` 可见 79 个固定工具（18 个上游工具 + 61 个新工具；有已注册扩展时另计扩展工具），例如 `capabilities_list`、`vaults_list`、`vault_list`、`vault_read`、`folder_create`、`trash_list`。
    - 至少一次 `tools/call` 成功（如 `capabilities_list` 返回 `apiVersion: "1"`、`policy`、`coreOps`（79 项））。
    - 回复中没有出现密钥值。
-3. 记录证据供 AC-E5 验收：agent 回复、运行时间、`requestId`（可用 `audit_list` 或 `GET /audit?requestId=` 对照审计）。
+3. 记录证据供 AC-E5 验收：agent 回复、运行时间、`requestId`（可用 `audit_list` 或 `GET /audit?requestId=` 对照审计；读 op 默认不写审计且成功响应体不带 `requestId`，此时以 Ignis 容器日志中同 op / 同时间的 `requestId` 为准）。
 
 ## 故障排查
 

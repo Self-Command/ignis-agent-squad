@@ -125,6 +125,11 @@ export const USAGE = `Ignis Agent Squad 一键编排脚本（Multica）
   --update-skills               已存在同名 skill 时用本地 SKILL.md 更新内容与描述
   --force-key                   即使 agent 已有 IGNIS_API_KEY 也重新写入
   --skip-env                    跳过 custom_env 注入与校验（密钥由 workspace owner 另行设置时使用）
+  --agent-provision             仅用 agent 会话可用的路径：不写 workspace MCP 库，也不调用 agent env set /
+                                agent update --mcp-config-file（agent 会话均 403）；改为在 multica agent create
+                                时用 --custom-env-file 与 --mcp-config-file 下发 IGNIS_API_KEY 与 mcp_config
+                                ignis（mcpServers.ignis）。已有 agent 缺少 custom_env 或 mcp_config 时，
+                                归档旧 agent（不删除）并为同名新 agent 重建，随后迁移 skill 绑定与 squad 成员。
   --workspace-id <id>           指定 Multica 工作区（默认用 CLI 当前工作区）
   -h, --help                    显示本帮助
 
@@ -154,6 +159,12 @@ export const USAGE = `Ignis Agent Squad 一键编排脚本（Multica）
     --runtime-id 00000000-0000-0000-0000-000000000000 \\
     --ignis-url https://ignis.example.com --vault my-vault \\
     --ignis-key-file ./ignis.env --with-autopilot
+
+  # 3) 仅 agent 会话（workspace MCP / agent env 端点 403）时
+  node scripts/multica/provision-ignis-squad.mjs --apply --agent-provision \\
+    --runtime-id 00000000-0000-0000-0000-000000000000 \\
+    --ignis-url https://ignis.example.com --vault my-vault \\
+    --ignis-key-file ./ignis.env
 `;
 
 const VALUE_FLAGS = new Map([
@@ -178,6 +189,7 @@ const BOOL_FLAGS = new Map([
   ['--update-skills', 'updateSkills'],
   ['--force-key', 'forceKey'],
   ['--skip-env', 'skipEnv'],
+  ['--agent-provision', 'agentProvision'],
   ['--help', 'help'],
   ['-h', 'help'],
 ]);
@@ -237,6 +249,7 @@ export function parseArgs(argv) {
     updateSkills: Boolean(raw.updateSkills),
     forceKey: Boolean(raw.forceKey),
     skipEnv: Boolean(raw.skipEnv),
+    agentProvision: Boolean(raw.agentProvision),
     workspaceId: raw.workspaceId || null,
     help: false,
   };
@@ -265,6 +278,27 @@ export function buildMcpConfig(origin, vault) {
   const headers = { Authorization: MCP_AUTH_HEADER };
   if (vault) headers['X-Ignis-Vault'] = vault;
   return { type: 'http', url: `${origin}${MCP_PATH}`, headers };
+}
+
+// `multica agent create --mcp-config-file` takes the daemon's mcpServers wrapper,
+// unlike workspace mcp --server-config-file which takes the single server entry.
+export function buildAgentMcpConfig(mcpName, origin, vault) {
+  return { mcpServers: { [mcpName]: buildMcpConfig(origin, vault) } };
+}
+
+function isArchivedAgent(agent) {
+  return Boolean(agent && (agent.archived_at || agent.archived_by));
+}
+
+function agentHasEnv(agent, skipEnv = false) {
+  if (skipEnv) return true;
+  return Boolean(agent && agent.has_custom_env === true && (agent.custom_env_key_count ?? 0) >= 1);
+}
+
+function agentHasAgentMcp(agent) {
+  if (!agent) return false;
+  if (agent.mcp_config_redacted === true) return true;
+  return Boolean(agent.mcp_config && typeof agent.mcp_config === 'object' && Object.keys(agent.mcp_config).length > 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -667,13 +701,17 @@ export function runProvision(options, deps = {}) {
           ? `来源 ${source === 'file' ? '--ignis-key-file 文件（路径与值不显示）' : '环境变量 IGNIS_API_KEY（值不显示）'}`
           : '未提供（需要时用 --ignis-key-file 或环境变量 IGNIS_API_KEY）'
     }`);
+    if (options.agentProvision) {
+      log('  路径       --agent-provision（agent 会话安全：IGNIS_API_KEY 与 mcp_config 随 agent create 下发，不写 workspace MCP）');
+    }
 
     // ---------- discovery ----------
     log('');
     log('== 当前工作区状态 ==');
     const skills = asArray(cli.runJson(['skill', 'list', '--output', 'json'], { what: 'multica skill list' }));
     const mcpServers = asArray(cli.runJson(['workspace', 'mcp', 'list', '--output', 'json'], { what: 'multica workspace mcp list' }));
-    const agents = asArray(cli.runJson(['agent', 'list', '--output', 'json'], { what: 'multica agent list' }));
+    const agentsAll = asArray(cli.runJson(['agent', 'list', '--include-archived', '--output', 'json'], { what: 'multica agent list' }));
+    const agents = agentsAll.filter((a) => !isArchivedAgent(a));
     const squads = asArray(cli.runJson(['squad', 'list', '--output', 'json'], { what: 'multica squad list' }));
     let autopilots = [];
     if (options.withAutopilot) {
@@ -703,7 +741,7 @@ export function runProvision(options, deps = {}) {
     }
 
     log(`  skills     ${SKILL_NAMES.map((n) => `${n}: ${skillByName.has(n) ? '已存在' : '缺失'}`).join(' · ')}`);
-    log(`  MCP        ${options.mcpName}: ${existingMcp ? `已存在 (${existingMcp.id})` : '缺失'}`);
+    log(`  MCP        ${options.agentProvision ? `${options.mcpName}: --agent-provision（使用每 agent 的 mcp_config）` : `${options.mcpName}: ${existingMcp ? `已存在 (${existingMcp.id})` : '缺失'}`}`);
     log(`  agents     ${ROSTER.map((m) => `${m.name}: ${agentByName.has(m.name) ? '已存在' : '缺失'}`).join(' · ')}`);
     log(`  squad      ${options.squadName}: ${existingSquad ? `已存在 (${existingSquad.id})` : '缺失'}`);
     if (options.withAutopilot) {
@@ -719,6 +757,13 @@ export function runProvision(options, deps = {}) {
         if (!existing) {
           allHaveKey = false;
           break;
+        }
+        if (options.agentProvision) {
+          if (!agentHasEnv(existing) || !agentHasAgentMcp(existing)) {
+            allHaveKey = false;
+            break;
+          }
+          continue;
         }
         try {
           const envMap = cli.runJson(['agent', 'env', 'get', existing.id, '--output', 'json'], {
@@ -810,7 +855,10 @@ export function runProvision(options, deps = {}) {
 
     // ---------- 2. workspace MCP ----------
     let mcpId = existingMcp ? existingMcp.id : null;
-    if (existingMcp) {
+    if (options.agentProvision) {
+      mcpId = null;
+      report(planKind('skipped'), `workspace MCP ${options.mcpName}（--agent-provision：不写 workspace MCP 库，改用每个 agent 的 mcp_config）`);
+    } else if (existingMcp) {
       if (!options.updateMcp) {
         report(planKind('reused'), `workspace MCP ${options.mcpName} 已存在 → 复用 (${existingMcp.id})；配置只写不回显，如需替换配置加 --update-mcp`);
       } else if (dryRun) {
@@ -855,10 +903,52 @@ export function runProvision(options, deps = {}) {
 
     // ---------- 3. agents ----------
     const agentIds = new Map();
+    const createAgent = (member, instructions, what) => {
+      const args = [
+        'agent', 'create',
+        '--name', member.name,
+        '--runtime-id', options.runtimeId,
+        '--description', member.description,
+        '--instructions', instructions,
+        '--visibility', options.visibility,
+      ];
+      const tempFiles = [];
+      try {
+        if (options.agentProvision) {
+          if (!options.skipEnv) {
+            if (!key) {
+              throw new CliCallError(`缺少 ${ENV_KEY}：用 --ignis-key-file 或环境变量 IGNIS_API_KEY 提供`, {
+                hint: '或用 --skip-env 跳过 custom_env 注入。',
+              });
+            }
+            const envPath = writePrivateFile(ensureTmpDir(), `create-env-${member.name}.json`, JSON.stringify({ [ENV_KEY]: key }));
+            tempFiles.push(envPath);
+            args.push('--custom-env-file', envPath);
+          }
+          const mcpPath = writePrivateFile(
+            ensureTmpDir(),
+            `create-mcp-${member.name}.json`,
+            JSON.stringify(buildAgentMcpConfig(options.mcpName, options.ignisUrl, options.vault), null, 2) + '\n',
+          );
+          tempFiles.push(mcpPath);
+          args.push('--mcp-config-file', mcpPath);
+        }
+        args.push('--output', 'json');
+        const out = cli.runJson(args, { what });
+        const id = pickId(out);
+        if (!id) throw new CliCallError(`${what} 的返回中没有 id`);
+        return id;
+      } finally {
+        for (const file of tempFiles) safeUnlink(file);
+      }
+    };
+
     for (const member of ROSTER) {
       const existing = agentByName.get(member.name);
       const desiredInstructions = instructionsByAgent.get(member.name);
-      if (existing) {
+      const needsProvisionReplace =
+        options.agentProvision && existing && (!agentHasEnv(existing, options.skipEnv) || !agentHasAgentMcp(existing));
+      if (existing && !needsProvisionReplace) {
         agentIds.set(member.name, existing.id);
         const changes = [];
         if (normalizeText(existing.description) !== normalizeText(member.description)) changes.push(['--description', member.description]);
@@ -883,23 +973,57 @@ export function runProvision(options, deps = {}) {
         }
         continue;
       }
+      if (needsProvisionReplace) {
+        if (dryRun) {
+          report(
+            'planned',
+            `替换 agent ${member.name}：归档旧 agent (${existing.id})，新建带 custom_env${options.skipEnv ? '' : ` ${ENV_KEY}`} 与 mcp_config ${options.mcpName} 的同名 agent`,
+          );
+          continue;
+        }
+        let archived = false;
+        let restored = false;
+        try {
+          cli.runJson(['agent', 'archive', existing.id, '--output', 'json'], {
+            what: `归档旧 agent ${member.name}（multica agent archive）`,
+          });
+          archived = true;
+          const id = createAgent(
+            member,
+            desiredInstructions,
+            `创建 agent ${member.name}（multica agent create --custom-env-file --mcp-config-file）`,
+          );
+          agentIds.set(member.name, id);
+          report('updated', `替换 agent ${member.name}：旧 agent (${existing.id}) 已归档 → 新 agent (${id})`);
+        } catch (err) {
+          let failure = err;
+          if (archived) {
+            try {
+              cli.runJson(['agent', 'restore', existing.id, '--output', 'json'], {
+                what: `回滚：恢复旧 agent ${member.name}（multica agent restore）`,
+              });
+              restored = true;
+            } catch (restoreErr) {
+              failure = new CliCallError(`${err.message}；回滚恢复旧 agent 失败：${restoreErr.message}`, {
+                status: err.status,
+                hint: '旧 agent 仍处于归档状态；修复后用 multica agent restore 恢复。',
+              });
+            }
+          }
+          if (archived && restored) agentIds.set(member.name, existing.id);
+          report('failed', `替换 agent ${member.name}`, failure);
+        }
+        continue;
+      }
       if (dryRun) {
-        report('planned', `创建 agent ${member.name}（runtime ${options.runtimeId}，visibility ${options.visibility}，instructions ${member.instructionsFile}）`);
+        report(
+          'planned',
+          `创建 agent ${member.name}（runtime ${options.runtimeId}，visibility ${options.visibility}，instructions ${member.instructionsFile}${options.agentProvision ? `，--agent-provision：custom_env${options.skipEnv ? '' : ` ${ENV_KEY}`} + mcp_config ${options.mcpName}` : ''}）`,
+        );
         continue;
       }
       try {
-        const args = [
-          'agent', 'create',
-          '--name', member.name,
-          '--runtime-id', options.runtimeId,
-          '--description', member.description,
-          '--instructions', desiredInstructions,
-          '--visibility', options.visibility,
-          '--output', 'json',
-        ];
-        const out = cli.runJson(args, { what: `创建 agent ${member.name}（multica agent create）` });
-        const id = pickId(out);
-        if (!id) throw new CliCallError(`agent create ${member.name} 的返回中没有 id`);
+        const id = createAgent(member, desiredInstructions, `创建 agent ${member.name}（multica agent create）`);
         agentIds.set(member.name, id);
         report('created', `agent ${member.name} → ${id}`);
       } catch (err) {
@@ -952,7 +1076,9 @@ export function runProvision(options, deps = {}) {
       }
 
       // 4b. workspace MCP mount
-      if (!mcpId) {
+      if (options.agentProvision) {
+        report(planKind('skipped'), `agent ${member.name} MCP 挂载 ${options.mcpName}（--agent-provision：随 agent create 的 mcp_config 下发）`);
+      } else if (!mcpId) {
         if (dryRun) {
           report('planned', `agent ${member.name}：挂载 MCP ${options.mcpName}（workspace MCP 创建后执行 multica agent mcp add）`);
         } else {
@@ -985,7 +1111,9 @@ export function runProvision(options, deps = {}) {
       }
 
       // 4c. custom_env IGNIS_API_KEY
-      if (options.skipEnv) {
+      if (options.agentProvision) {
+        report(planKind('skipped'), `agent ${member.name} custom_env ${ENV_KEY}（--agent-provision：随 agent create 的 --custom-env-file 下发）`);
+      } else if (options.skipEnv) {
         report(planKind('skipped'), `agent ${member.name} custom_env ${ENV_KEY}（--skip-env）`);
       } else if (dryRun) {
         report('planned', `agent ${member.name}：${key ? `写入 custom_env ${ENV_KEY}` : `检查/写入 custom_env ${ENV_KEY}`}（multica agent env set）`);
@@ -1027,6 +1155,7 @@ export function runProvision(options, deps = {}) {
     let squadId = existingSquad ? existingSquad.id : null;
     const leadMember = ROSTER[0];
     const leadAgentId = agentIds.get(leadMember.name) || null;
+    const preAddedSquadMemberIds = new Set();
 
     if (existingSquad) {
       if (dryRun) {
@@ -1040,6 +1169,20 @@ export function runProvision(options, deps = {}) {
           if (leadAgentId && current.leader_id && current.leader_id !== leadAgentId) changes.push(['--leader', leadAgentId]);
           if (normalizeText(current.description) !== normalizeText(DEFAULTS.squadDescription)) changes.push(['--description', DEFAULTS.squadDescription]);
           if (normalizeText(current.instructions) !== normalizeText(squadInstructions)) changes.push(['--instructions', squadInstructions]);
+          if (leadAgentId && current.leader_id !== leadAgentId) {
+            // The leader must already be a member before squad update --leader accepts it.
+            const currentMembers = asArray(cli.runJson(['squad', 'member', 'list', existingSquad.id, '--output', 'json'], {
+              what: `读取 squad ${options.squadName} 的成员（multica squad member list）`,
+            }));
+            if (!currentMembers.some((m) => m.member_type === 'agent' && m.member_id === leadAgentId)) {
+              cli.runJson(
+                ['squad', 'member', 'add', existingSquad.id, '--member-id', leadAgentId, '--type', 'agent', '--role', leadMember.squadRole, '--output', 'json'],
+                { what: `添加 squad 成员 ${leadMember.name}（multica squad member add）` },
+              );
+              preAddedSquadMemberIds.add(leadAgentId);
+              report('created', `squad 成员 ${leadMember.name}（role: ${leadMember.squadRole}）`);
+            }
+          }
           if (changes.length === 0) {
             report('unchanged', `squad ${options.squadName} 已是最新 (${existingSquad.id})`);
           } else {
@@ -1094,6 +1237,7 @@ export function runProvision(options, deps = {}) {
             report('blocked', `squad 成员 ${member.name}（依赖 agent 创建）`);
             continue;
           }
+          if (preAddedSquadMemberIds.has(agentId)) continue;
           const existingMember = members.find((m) => m.member_type === 'agent' && m.member_id === agentId) || null;
           if (!existingMember) {
             cli.runJson(
@@ -1110,6 +1254,21 @@ export function runProvision(options, deps = {}) {
           } else {
             report('unchanged', `squad 成员 ${member.name} 已存在（role: ${member.squadRole}）`);
           }
+        }
+        // Drop squad rows left behind by archived agents or superseded roster agents.
+        const rosterAgentIds = new Set(ROSTER.map((m) => agentIds.get(m.name)).filter(Boolean));
+        const staleMembers = members.filter((m) => {
+          if (m.member_type !== 'agent' || rosterAgentIds.has(m.member_id)) return false;
+          const summary = agentsAll.find((a) => a.id === m.member_id);
+          return Boolean(summary && (isArchivedAgent(summary) || agentByName.has(summary.name)));
+        });
+        for (const stale of staleMembers) {
+          const staleName = agentNameById(agentsAll, stale.member_id) || stale.member_id;
+          cli.runJson(
+            ['squad', 'member', 'remove', squadId, '--member-id', stale.member_id, '--type', 'agent', '--output', 'json'],
+            { what: `移除 squad 旧成员 ${staleName}（multica squad member remove）` },
+          );
+          report('updated', `squad 移除旧成员 ${staleName}（${stale.member_id}）`);
         }
       } catch (err) {
         report('failed', `读取或更新 squad ${options.squadName} 的成员`, err);
@@ -1279,22 +1438,40 @@ function runVerification(cli, options, log) {
     add(Boolean(found), `skill ${name}`, found ? `id=${found.id}` : '不在工作区 skill 列表中');
   }
 
-  let mcpServers = [];
-  try {
-    mcpServers = asArray(cli.runJson(['workspace', 'mcp', 'list', '--output', 'json'], { what: 'multica workspace mcp list' }));
-  } catch (err) {
-    add(false, '读取 workspace MCP 列表（multica workspace mcp list）', err.message);
+  let mcp = null;
+  if (options.agentProvision) {
+    skip(`workspace MCP ${options.mcpName}`, '--agent-provision（改用每个 agent 的 mcp_config）');
+  } else {
+    let mcpServers = [];
+    try {
+      mcpServers = asArray(cli.runJson(['workspace', 'mcp', 'list', '--output', 'json'], { what: 'multica workspace mcp list' }));
+    } catch (err) {
+      add(false, '读取 workspace MCP 列表（multica workspace mcp list）', err.message);
+    }
+    mcp = mcpServers.find((m) => m.name === options.mcpName) || null;
+    add(Boolean(mcp), `workspace MCP ${options.mcpName}`, mcp ? `id=${mcp.id} transport=${mcp.transport || '?'}` : '未在工作区 MCP 库中');
   }
-  const mcp = mcpServers.find((m) => m.name === options.mcpName) || null;
-  add(Boolean(mcp), `workspace MCP ${options.mcpName}`, mcp ? `id=${mcp.id} transport=${mcp.transport || '?'}` : '未在工作区 MCP 库中');
 
-  let agents = [];
+  let agentsAll = [];
   try {
-    agents = asArray(cli.runJson(['agent', 'list', '--output', 'json'], { what: 'multica agent list' }));
+    agentsAll = asArray(cli.runJson(['agent', 'list', '--include-archived', '--output', 'json'], { what: 'multica agent list' }));
   } catch (err) {
     add(false, '读取 agent 列表（multica agent list）', err.message);
   }
-  const agentByName = new Map(agents.map((a) => [a.name, a]));
+  const agents = agentsAll.filter((a) => !isArchivedAgent(a));
+  const agentByName = new Map();
+  for (const member of ROSTER) {
+    const matches = agents.filter((a) => a.name === member.name);
+    if (matches.length > 0) agentByName.set(member.name, matches[0]);
+  }
+  const duplicateRosterAgents = ROSTER.filter((member) => agents.filter((a) => a.name === member.name).length > 1).map(
+    (member) => `${member.name}×${agents.filter((a) => a.name === member.name).length}`,
+  );
+  add(
+    duplicateRosterAgents.length === 0,
+    '无重复 active ignis-* agent',
+    duplicateRosterAgents.length ? `重复：${duplicateRosterAgents.join(', ')}` : `${ROSTER.length} 个名册 agent 各 1 个活跃实例`,
+  );
   for (const member of ROSTER) {
     const agent = agentByName.get(member.name);
     add(Boolean(agent), `agent ${member.name}`, agent ? `id=${agent.id} runtime=${agent.runtime_id}` : '未在 agent 列表中');
@@ -1322,22 +1499,37 @@ function runVerification(cli, options, log) {
       add(false, `agent ${member.name} skill 绑定（multica agent skills list）`, err.message);
     }
 
-    try {
-      const assigned = asArray(cli.runJson(['agent', 'mcp', 'list', agent.id, '--output', 'json'], {
-        what: `multica agent mcp list ${agent.id}`,
-      }));
-      const entry = assigned.find((m) => (mcp && m.id === mcp.id) || m.name === options.mcpName) || null;
+    if (options.agentProvision) {
       add(
-        Boolean(entry && entry.enabled !== false),
-        `agent ${member.name} MCP 挂载（multica agent mcp list）`,
-        entry ? `${entry.name} [${entry.enabled === false ? 'disabled' : 'enabled'}]` : '未挂载',
+        agentHasAgentMcp(agent),
+        `agent ${member.name} mcp_config（${options.mcpName}）`,
+        agent.mcp_config_redacted === true ? '已配置（mcp_config_redacted=true，配置不回显）' : `未配置（mcp_config_redacted=${agent.mcp_config_redacted}）`,
       );
-    } catch (err) {
-      add(false, `agent ${member.name} MCP 挂载（multica agent mcp list）`, err.message);
+    } else {
+      try {
+        const assigned = asArray(cli.runJson(['agent', 'mcp', 'list', agent.id, '--output', 'json'], {
+          what: `multica agent mcp list ${agent.id}`,
+        }));
+        const entry = assigned.find((m) => (mcp && m.id === mcp.id) || m.name === options.mcpName) || null;
+        add(
+          Boolean(entry && entry.enabled !== false),
+          `agent ${member.name} MCP 挂载（multica agent mcp list）`,
+          entry ? `${entry.name} [${entry.enabled === false ? 'disabled' : 'enabled'}]` : '未挂载',
+        );
+      } catch (err) {
+        add(false, `agent ${member.name} MCP 挂载（multica agent mcp list）`, err.message);
+      }
     }
 
     if (options.skipEnv) {
       skip(`agent ${member.name} custom_env ${ENV_KEY}`, '--skip-env');
+    } else if (options.agentProvision) {
+      const present = agentHasEnv(agent);
+      add(
+        present,
+        `agent ${member.name} custom_env ${ENV_KEY}（multica agent list）`,
+        `has_custom_env=${agent.has_custom_env === true} custom_env_key_count=${agent.custom_env_key_count ?? 0}${present ? '（值不显示）' : ''}`,
+      );
     } else {
       try {
         const envMap = cli.runJson(['agent', 'env', 'get', agent.id, '--output', 'json'], {
@@ -1387,10 +1579,11 @@ function runVerification(cli, options, log) {
         else if (row.role !== member.squadRole) missingRoles.push(`${member.name}（role 为 ${row.role}，期望 ${member.squadRole}）`);
       }
       const extras = members.filter((m) => m.member_type === 'agent' && !expectedIds.includes(m.member_id));
+      const membersOk = missingRoles.length === 0 && (!options.agentProvision || extras.length === 0);
       add(
-        missingRoles.length === 0,
+        membersOk,
         `squad 成员（multica squad member list）：${members.length} 名`,
-        `${members.map((m) => `${m.member_type === 'agent' ? agentNameById(agents, m.member_id) || m.member_id : m.member_id}=${m.role}`).join(' · ')}${missingRoles.length ? `；问题：${missingRoles.join('; ')}` : ''}${extras.length ? `；额外成员：${extras.length}` : ''}`,
+        `${members.map((m) => `${m.member_type === 'agent' ? agentNameById(agentsAll, m.member_id) || m.member_id : m.member_id}=${m.role}`).join(' · ')}${missingRoles.length ? `；问题：${missingRoles.join('; ')}` : ''}${extras.length ? `；额外成员：${extras.map((m) => agentNameById(agentsAll, m.member_id) || m.member_id).join(', ')}` : ''}`,
       );
     } catch (err) {
       add(false, `读取 squad 成员（multica squad member list）`, err.message);

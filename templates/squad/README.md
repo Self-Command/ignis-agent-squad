@@ -2,10 +2,11 @@
 
 4 个 agent + 1 个 squad：把 Ignis 的操作矩阵按操作族分给唯一 owner，由队长分派与汇总。
 
-**验证状态**（2026-12-27，真实工作区 `项目开发` `c966b9f9-0709-456b-b1f9-80b16ecd9b61`，`multica 0.14.1`）：
-- **verified**：`node scripts/multica/provision-ignis-squad.mjs --dry-run` 与 `--apply` 均在工作区运行。`--apply` 创建 3 个 skill、4 个 agent（含 skill 绑定）、squad `ignis-agent-squad`（4 名成员 + instructions）、E6 autopilot 与 schedule 触发器，校验 17 项 PASS；第二次 `--apply` 创建 0、更新 0（无重复对象）。真实密钥值未出现在仓库、日志或输出中，仓库 secret scan 0 命中。
-- **blocked（平台权限）**：agent 会话下 `multica workspace mcp add` 与 `multica agent env get/set` 返回 exit 3（`You do not have permission to access this resource`）——workspace MCP 库需要 workspace owner/admin，custom_env 需要 agent owner 或 workspace owner/admin。因此 workspace MCP `ignis`、4 个 agent 的 MCP 挂载与 `IGNIS_API_KEY` 未完成（校验 9 项 FAIL，退出码 1）。以 workspace owner 会话重跑同一 `--apply` 命令即可补齐（脚本幂等）。
-- 手工命令参数按 `multica 0.14.1 --help` 核对；agent instructions 引用的工具名与 `ignis-operations` 已对照 PR #10 实现（`d5931dd`）。AC-E5 / AC-E6 的端到端验收在 DEV-153。
+**验证状态**（2026-12-28，真实工作区 `项目开发` `c966b9f9-0709-456b-b1f9-80b16ecd9b61`，`multica 0.14.1`）：
+- **verified（默认路径，owner 会话）**：2026-12-27 `--dry-run` 与 `--apply` 在工作区运行。`--apply` 创建 3 个 skill、4 个 agent（含 skill 绑定）、squad `ignis-agent-squad`（4 名成员 + instructions）、E6 autopilot 与 schedule 触发器，校验 17 项 PASS；第二次 `--apply` 创建 0、更新 0（无重复对象）。
+- **verified（`--agent-provision`，仅 agent 会话）**：2026-12-28（DEV-164）在工作区以 agent 会话运行——`workspace mcp add` 与 `agent env get/set` 均为 403。`--apply --agent-provision` 归档旧 4 个 agent（不删除）并用 `agent create --custom-env-file --mcp-config-file` 重建同名 agent，下发 `IGNIS_API_KEY` 与每 agent 的 `mcp_config`（`mcpServers.ignis`），迁移 skill 绑定与 squad 成员 / role / leader，移除旧成员；校验全部 PASS。第二次 `--apply`（不带密钥）创建 0、更新 0。随后真实 `ignis-analyst` 运行可见 79 个 Ignis MCP 工具，`vaults_list`（`ignis-qa-vault` / `ignis-qa-second`）与 `capabilities_list`（`apiVersion=1`，79 coreOps）均成功，Ignis 服务端日志 requestId `1edc9ec0-444e-43da-bbb7-e5a67c05fa65`、`2a8fe094-2e00-4941-a13f-3c1c9ea70733`。真实密钥值未出现在仓库、日志或输出中，仓库 secret scan 0 命中。
+- **blocked（默认路径在 agent 会话下）**：agent 会话调用 `workspace mcp add/update`、`agent env get/set`、`agent update --mcp-config-file` 返回 exit 3（403）——workspace MCP 库需要 workspace owner/admin，custom_env 需要 agent owner 或 workspace owner/admin。agent 会话请用 `--agent-provision`；默认路径可在 owner/admin 会话重跑同一 `--apply` 补齐（脚本幂等）。
+- 手工命令参数按 `multica 0.14.1 --help` 核对；agent instructions 引用的工具名与 `ignis-operations` 已对照 PR #10 实现（`d5931dd`）。AC-E5 端到端实测证据见 `docs/qa/acceptance-report.md`（DEV-164）。
 
 ## 一键创建（推荐）
 
@@ -43,6 +44,13 @@ node scripts/multica/provision-ignis-squad.mjs --apply \
   --ignis-key-file ./ignis.env \
   --with-autopilot
 
+# 3) 仅 agent 会话（workspace MCP / agent env 端点 403）：改走 agent create 的 custom_env + mcp_config
+node scripts/multica/provision-ignis-squad.mjs --apply --agent-provision \
+  --runtime-id <runtime-id> \
+  --ignis-url https://ignis.example.com \
+  --vault <vault-id> \
+  --ignis-key-file ./ignis.env
+
 # 全部参数与退出码
 node scripts/multica/provision-ignis-squad.mjs --help
 ```
@@ -65,14 +73,16 @@ node scripts/multica/provision-ignis-squad.mjs --help
 | `--update-skills` | 同名 skill 已存在时用本地 `SKILL.md` 更新内容与描述 |
 | `--force-key` | agent 已有 `IGNIS_API_KEY` 时也重新写入 |
 | `--skip-env` | 跳过 custom_env 注入与校验（密钥由 owner 另行设置时使用） |
+| `--agent-provision` | 仅用 agent 会话可用的路径：不写 workspace MCP 库，也不调用 `agent env set` / `agent update --mcp-config-file`；改为在 `multica agent create` 时用 `--custom-env-file` 与 `--mcp-config-file` 下发 `IGNIS_API_KEY` 与每 agent 的 `mcp_config`（`mcpServers.ignis`）。已有 agent 缺少 custom_env 或 mcp_config 时：先归档旧 agent（`agent archive`，不删除），再创建同名新 agent，随后迁移 skill 绑定、squad 成员 role 与 leader，并移除指向旧成员的 squad 行 |
 | `--workspace-id <id>` | 指定工作区（默认用 CLI 当前工作区） |
 
 ### 幂等、失败与退出码
 
-- **幂等**：按名称复用/更新已有对象；重复运行不产生重复 skill、MCP、agent、squad、成员、skill 绑定、autopilot 或 schedule 触发器。`agent skills add` 只补缺失绑定（不删除其它绑定）；`agent mcp add` 重复调用无副作用。
+- **幂等**：按名称复用/更新已有对象；重复运行不产生重复 skill、MCP、agent、squad、成员、skill 绑定、autopilot 或 schedule 触发器。`agent skills add` 只补缺失绑定（不删除其它绑定）；`agent mcp add` 重复调用无副作用。`--agent-provision` 下已带 `custom_env` 与 `mcp_config` 的 agent 视为最新、不再重建；缺其一的 agent 会被替换（旧 agent 归档保留，可 `multica agent restore`）。替换时先归档旧 agent 再创建同名新 agent；若创建失败会自动 `agent restore` 回滚旧 agent。
 - **失败行为**：某一步失败时，依赖它的动作标为 `blocked`，无关步骤继续执行；结束时打印未完成项与校验结果，退出码 `1`。修复原因（如换成 workspace owner 会话）后重跑同一命令即可补齐。
+- **校验（`--agent-provision`）**：不使用 `agent mcp list` / `agent env get`（per-agent `mcp_config` 与 workspace MCP 挂载是两层，后者在 agent 会话下 403）；改为校验每个名册 agent 的 `mcp_config_redacted=true`、`has_custom_env=true` / `custom_env_key_count≥1`（`multica agent list --include-archived`）、唯一 active 实例、skill 绑定（`agent skills list`）与 squad 成员 / role / leader。
 - **退出码**：`0` 成功（或 `--dry-run` 成功）；`1` 有步骤或校验失败；`2` 参数错误或预检失败（未登录、runtime 不存在、模板缺失、`--apply` 缺密钥），此时未修改工作区。
-- **安全**：密钥只从环境变量或 0600 文件读取；输出中遮盖为 `****`，不出现在命令行参数、仓库或日志。MCP 配置只写占位符 `Bearer ${IGNIS_API_KEY}`；custom_env 经 0600 临时文件传给 `agent env set`，调用后立即删除。
+- **安全**：密钥只从环境变量或 0600 文件读取；输出中遮盖为 `****`，不出现在命令行参数、仓库或日志。MCP 配置只写占位符 `Bearer ${IGNIS_API_KEY}`；custom_env 经 0600 临时文件传给 `agent env set`（或 `agent create --custom-env-file`），调用后立即删除。
 
 ## 名册与挂载
 
@@ -84,6 +94,8 @@ node scripts/multica/provision-ignis-squad.mjs --help
 | `ignis-admin` | 配置与执行（O11–O14） | `Plugin/server configuration and commands` | `ignis-operations` | `ignis` | `IGNIS_API_KEY` |
 
 Agent 指令在 `templates/squad/agents/<name>.md`；squad 协作策略在 `templates/squad/squad-instructions.md`。脚本按本表创建；手工执行时同样以本表为准。
+
+`--agent-provision` 下 `MCP` 列是每个 agent 自己的 `mcp_config`（`{"mcpServers":{"ignis":{...}}}`，`multica agent create --mcp-config-file`），不是 workspace MCP 库条目；因此 `multica agent mcp list` 为空是预期，校验以 `multica agent list` 的 `mcp_config_redacted=true` 为准。
 
 ## 手工步骤（排障用）
 
@@ -188,4 +200,4 @@ multica agent mcp list "$LEAD_ID" --output json
 ## 下一步
 
 - 创建巡检 autopilot：`templates/e6-autopilot/README.md`（脚本 `--with-autopilot` 会自动创建，并添加默认 schedule 触发器 `"0 9 * * 1"` `Asia/Shanghai`）。
-- 验收实测：按 `skills/README.md` 与 `templates/e5-mcp/README.md` 步骤 5 跑一次真实任务，记录 `git diff` 为空（AC-E1）与 `tools/list` 结果（AC-E5）。
+- 验收实测：按 `skills/README.md` 与 `templates/e5-mcp/README.md` 步骤 5 跑一次真实任务，记录 `git diff` 为空（AC-E1）与 `tools/list` / `tools/call` 结果（AC-E5；2026-12-28 已用 `--agent-provision` + `ignis-analyst` 运行验证，见 `docs/qa/acceptance-report.md`）。

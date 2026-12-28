@@ -303,9 +303,14 @@ node scripts/multica/provision-ignis-squad.mjs --dry-run \
 node scripts/multica/provision-ignis-squad.mjs --apply \
   --runtime-id <runtime-id> --ignis-url https://ignis.example.com --vault <vault-id> \
   --ignis-key-file ./ignis.env --with-autopilot
+
+# 仅 agent 会话（workspace MCP 库 / agent env 端点为 403）：改在 agent create 时下发 custom_env 与每 agent 的 mcp_config
+node scripts/multica/provision-ignis-squad.mjs --apply --agent-provision \
+  --runtime-id <runtime-id> --ignis-url https://ignis.example.com --vault <vault-id> \
+  --ignis-key-file ./ignis.env
 ```
 
-脚本对已存在的对象复用或更新，重复运行不产生重复对象；密钥只从环境变量 `IGNIS_API_KEY` 或 0600 文件读取，不写入仓库、日志或命令行。workspace MCP 库与 agent `custom_env` 需要 workspace owner/admin（或 agent owner）会话，其余对象可用普通会话创建；受阻步骤会如实报告并以非零退出。全部参数、权限要求、退出码与排障用手工步骤见 [`templates/squad/README.md`](templates/squad/README.md)，或运行 `node scripts/multica/provision-ignis-squad.mjs --help`。
+脚本对已存在的对象复用或更新，重复运行不产生重复对象；密钥只从环境变量 `IGNIS_API_KEY` 或 0600 文件读取，不写入仓库、日志或命令行。默认路径下 workspace MCP 库与 agent `custom_env` 需要 workspace owner/admin（或 agent owner）会话，其余对象可用普通会话创建；受阻步骤会如实报告并以非零退出。`--agent-provision` 只使用 agent 会话可用的 `agent create --custom-env-file --mcp-config-file`：不写 workspace MCP 库；已有 agent 缺少 custom_env 或 mcp_config 时先归档（不删除）再重建同名 agent，并迁移 skill 绑定、squad 成员 / role / leader。全部参数、权限要求、退出码与排障用手工步骤见 [`templates/squad/README.md`](templates/squad/README.md)，或运行 `node scripts/multica/provision-ignis-squad.mjs --help`。
 
 ## 配置参考
 
