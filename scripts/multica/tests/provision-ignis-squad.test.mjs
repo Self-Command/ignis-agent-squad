@@ -11,6 +11,7 @@ import {
   ROSTER,
   SKILL_NAMES,
   UsageError,
+  buildAgentMcpConfig,
   buildMcpConfig,
   buildSkillArchive,
   main,
@@ -82,6 +83,9 @@ function createFakeMultica(initial = {}) {
     autopilots: [],
     triggers: new Map(),
     env: new Map(),
+    agentMcpConfigs: new Map(),
+    envCreates: [],
+    mcpCreateFiles: [],
     permissions: { workspaceMcp: true, agentEnv: true, agentCreate: true },
     loggedIn: true,
     calls: [],
@@ -157,7 +161,10 @@ function createFakeMultica(initial = {}) {
 
   function handleAgent(pos, flags) {
     const action = pos[1];
-    if (action === 'list') return ok(state.agents.map((a) => ({ ...a })));
+    if (action === 'list') {
+      const rows = state.agents.filter((a) => flags['include-archived'] || (!a.archived_at && !a.archived_by));
+      return ok(rows.map((a) => ({ ...a })));
+    }
     if (action === 'create') {
       if (!state.permissions.agentCreate) return deny();
       const agent = {
@@ -170,14 +177,50 @@ function createFakeMultica(initial = {}) {
         permission_mode: (flags.visibility || 'private') === 'workspace' ? 'public_to' : 'private',
         skills: [],
         mcp: [],
+        has_custom_env: false,
+        custom_env_key_count: 0,
+        mcp_config_redacted: false,
+        mcp_config: null,
+        archived_at: null,
+        archived_by: null,
       };
+      if (flags['custom-env-file']) {
+        const incoming = JSON.parse(fs.readFileSync(flags['custom-env-file'], 'utf8'));
+        const keys = Object.keys(incoming);
+        state.env.set(agent.id, { ...incoming });
+        state.envCreates.push({ agentId: agent.id, name: agent.name, filePath: flags['custom-env-file'], map: { ...incoming } });
+        agent.has_custom_env = keys.length > 0;
+        agent.custom_env_key_count = keys.length;
+      }
+      if (flags['mcp-config-file']) {
+        const cfg = JSON.parse(fs.readFileSync(flags['mcp-config-file'], 'utf8'));
+        state.agentMcpConfigs.set(agent.id, cfg);
+        state.mcpCreateFiles.push({ agentId: agent.id, name: agent.name, filePath: flags['mcp-config-file'] });
+        agent.mcp_config_redacted = true;
+      }
       state.agents.push(agent);
       state.mutations.push(`agent create ${agent.name}`);
+      return ok(agent);
+    }
+    if (action === 'archive' || action === 'restore') {
+      const agent = state.agents.find((a) => a.id === pos[2]);
+      if (!agent) return fail(1, 'agent not found');
+      if (action === 'archive') {
+        agent.archived_at = '2026-12-28T00:00:00Z';
+        agent.archived_by = 'tester';
+      } else {
+        agent.archived_at = null;
+        agent.archived_by = null;
+      }
+      state.mutations.push(`agent ${action} ${agent.name}`);
       return ok(agent);
     }
     if (action === 'update') {
       const agent = state.agents.find((a) => a.id === pos[2]);
       if (!agent) return fail(1, 'agent not found');
+      if (flags['mcp-config-file'] !== undefined || flags['custom-env-file'] !== undefined) {
+        return deny();
+      }
       if (flags.description !== undefined) agent.description = flags.description;
       if (flags.instructions !== undefined) agent.instructions = flags.instructions;
       if (flags['runtime-id'] !== undefined) agent.runtime_id = flags['runtime-id'];
@@ -302,6 +345,12 @@ function createFakeMultica(initial = {}) {
         const row = squad.members.find((m) => m.member_id === flags['member-id']);
         if (row) row.role = flags.role;
         state.mutations.push(`squad member set-role ${flags['member-id']}`);
+        return ok({ ok: true });
+      }
+      if (pos[2] === 'remove') {
+        const index = squad.members.findIndex((m) => m.member_id === flags['member-id'] && m.member_type === (flags.type || 'agent'));
+        if (index >= 0) squad.members.splice(index, 1);
+        state.mutations.push(`squad member remove ${flags['member-id']}`);
         return ok({ ok: true });
       }
     }
@@ -755,6 +804,165 @@ test('preflight rejects an unknown runtime and an unauthenticated CLI without mu
   assert.equal(loggedOut.state.mutations.length, 0);
 });
 
+test('--agent-provision: flag parsing and mcpServers wrapper shape', () => {
+  const opts = parseArgs(['--apply', '--agent-provision', '--runtime-id', 'r', '--ignis-url', 'http://localhost:8080']);
+  assert.equal(opts.agentProvision, true);
+  assert.equal(parseArgs(['--apply', '--runtime-id', 'r', '--ignis-url', 'http://localhost:8080']).agentProvision, false);
+  assert.deepEqual(buildAgentMcpConfig('ignis', 'http://localhost:8080', 'ignis-qa-vault'), {
+    mcpServers: {
+      ignis: {
+        type: 'http',
+        url: 'http://localhost:8080/api/ext/local-rest-api/mcp/',
+        headers: { Authorization: 'Bearer ${IGNIS_API_KEY}', 'X-Ignis-Vault': 'ignis-qa-vault' },
+      },
+    },
+  });
+});
+
+test('--agent-provision creates agents with --custom-env-file and --mcp-config-file only', (t) => {
+  const fake = createFakeMultica({ permissions: { workspaceMcp: false, agentEnv: false, agentCreate: true } });
+  const keyFile = makeKeyFile(t);
+  const run = runWith(fake, ['--apply', '--agent-provision', ...BASE_ARGV, '--ignis-key-file', keyFile]);
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /RESULT: PASS/);
+  assert.match(run.output, /校验结果：PASS/);
+  assert.match(run.output, /\[SKIP\] workspace MCP ignis — --agent-provision/);
+  assert.match(run.output, /\[-\] agent ignis-lead MCP 挂载 ignis（--agent-provision/);
+  assert.match(run.output, /\[-\] agent ignis-lead custom_env IGNIS_API_KEY（--agent-provision/);
+  assert.match(run.output, /\[PASS\] agent ignis-lead mcp_config（ignis）/);
+  assert.match(run.output, /\[PASS\] agent ignis-lead custom_env IGNIS_API_KEY（multica agent list）/);
+  assert.match(run.output, /\[PASS\] 无重复 active ignis-\* agent/);
+  assert.equal(fake.state.mcps.length, 0);
+  assert.equal(fake.state.agents.length, 4);
+  for (const member of ROSTER) {
+    const agent = fake.state.agents.find((a) => a.name === member.name);
+    assert.ok(agent, `agent ${member.name} created`);
+    assert.equal(agent.has_custom_env, true);
+    assert.equal(agent.custom_env_key_count, 1);
+    assert.equal(agent.mcp_config_redacted, true);
+    assert.equal(fake.state.env.get(agent.id).IGNIS_API_KEY, KEY);
+    assert.deepEqual(fake.state.agentMcpConfigs.get(agent.id), buildAgentMcpConfig('ignis', IGNIS_ORIGIN, 'sample-vault'));
+    const boundNames = agent.skills.map((id) => fake.state.skills.find((s) => s.id === id).name).sort();
+    assert.deepEqual(boundNames, [...member.skills].sort(), `${member.name} skill bindings`);
+  }
+  const calls = fake.state.calls.map((call) => call.join(' '));
+  assert.ok(!calls.some((c) => /workspace mcp (add|update)/.test(c)));
+  assert.ok(!calls.some((c) => /agent env (get|set)/.test(c)));
+  assert.ok(!calls.some((c) => /agent mcp (add|enable|list)/.test(c)));
+  const creates = fake.state.calls.filter((call) => call.includes('agent') && call.includes('create'));
+  assert.equal(creates.length, 4);
+  for (const call of creates) {
+    assert.ok(call.includes('--custom-env-file'));
+    assert.ok(call.includes('--mcp-config-file'));
+  }
+  for (const call of fake.state.calls) assert.ok(!call.some((arg) => String(arg).includes(KEY)), 'key leaked into CLI args');
+  assert.ok(!run.output.includes(KEY), 'key leaked into output');
+  assert.ok(!run.output.includes(keyFile), 'key file path is not printed');
+  for (const write of fake.state.envCreates) assert.equal(fs.existsSync(write.filePath), false, 'temp env file removed');
+  for (const write of fake.state.mcpCreateFiles) assert.equal(fs.existsSync(write.filePath), false, 'temp mcp file removed');
+  assert.ok(!JSON.stringify([...fake.state.agentMcpConfigs.values()]).includes(KEY));
+
+  // Re-running without a key is a no-op: every agent already has env + mcp_config.
+  const beforeSecond = fake.state.mutations.length;
+  const second = runWith(fake, ['--apply', '--agent-provision', ...BASE_ARGV]);
+  assert.equal(second.code, 0, second.output);
+  assert.deepEqual(fake.state.mutations.slice(beforeSecond), []);
+  assert.match(second.output, /\[\.\] agent ignis-lead 已是最新/);
+});
+
+test('--agent-provision replaces legacy agents: archives old, rebuilds, migrates squad/skills, then is idempotent', (t) => {
+  const fake = createFakeMultica({ permissions: { workspaceMcp: false, agentEnv: false, agentCreate: true } });
+  const seed = runWith(fake, ['--apply', ...BASE_ARGV, '--skip-env', '--with-autopilot']);
+  assert.equal(seed.code, 1, seed.output);
+  const legacy = fake.state.agents.map((a) => ({ ...a }));
+  assert.equal(legacy.length, 4);
+  const legacyIds = new Set(legacy.map((a) => a.id));
+  const legacyLead = legacy.find((a) => a.name === 'ignis-lead');
+  assert.equal(fake.state.squads[0].leader_id, legacyLead.id);
+  for (const agent of legacy) {
+    assert.equal(agent.has_custom_env, false);
+    assert.equal(agent.mcp_config_redacted, false);
+  }
+
+  const beforeDry = fake.state.mutations.length;
+  const dry = runWith(fake, ['--dry-run', '--agent-provision', ...BASE_ARGV]);
+  assert.equal(dry.code, 0, dry.output);
+  assert.equal(fake.state.mutations.length, beforeDry);
+  assert.match(dry.output, /\[>\] 替换 agent ignis-lead：归档旧 agent/);
+
+  const keyFile = makeKeyFile(t);
+  const callsBeforeRun = fake.state.calls.length;
+  const run = runWith(fake, ['--apply', '--agent-provision', ...BASE_ARGV, '--ignis-key-file', keyFile]);
+  assert.equal(run.code, 0, run.output);
+  assert.match(run.output, /RESULT: PASS/);
+  assert.match(run.output, /校验结果：PASS/);
+  assert.match(run.output, /无重复 active ignis-\* agent/);
+
+  const active = fake.state.agents.filter((a) => !a.archived_at);
+  const archived = fake.state.agents.filter((a) => a.archived_at);
+  assert.equal(active.length, 4);
+  assert.equal(archived.length, 4);
+  assert.deepEqual(new Set(archived.map((a) => a.id)), legacyIds);
+  for (const old of legacy) {
+    const row = fake.state.agents.find((a) => a.id === old.id);
+    assert.ok(row, 'legacy agent is archived, not deleted');
+    assert.ok(row.archived_at);
+  }
+  const byName = new Map(active.map((a) => [a.name, a]));
+  for (const member of ROSTER) {
+    const agent = byName.get(member.name);
+    assert.ok(agent, `replacement ${member.name} exists`);
+    assert.ok(!legacyIds.has(agent.id));
+    assert.equal(agent.has_custom_env, true);
+    assert.equal(agent.mcp_config_redacted, true);
+    assert.equal(fake.state.env.get(agent.id).IGNIS_API_KEY, KEY);
+    assert.deepEqual(fake.state.agentMcpConfigs.get(agent.id), buildAgentMcpConfig('ignis', IGNIS_ORIGIN, 'sample-vault'));
+    const boundNames = agent.skills.map((id) => fake.state.skills.find((s) => s.id === id).name).sort();
+    assert.deepEqual(boundNames, [...member.skills].sort(), `${member.name} skill bindings`);
+  }
+  const squad = fake.state.squads[0];
+  assert.equal(squad.members.length, 4);
+  assert.equal(squad.leader_id, byName.get('ignis-lead').id);
+  for (const member of ROSTER) {
+    const row = squad.members.find((m) => m.member_id === byName.get(member.name).id);
+    assert.ok(row, `${member.name} is a squad member`);
+    assert.equal(row.role, member.squadRole);
+  }
+  for (const row of squad.members) assert.ok(!legacyIds.has(row.member_id), 'legacy squad members removed');
+  assert.match(run.output, /\[PASS\] squad 成员（multica squad member list）：4 名/);
+  const runCalls = fake.state.calls.slice(callsBeforeRun).map((call) => call.join(' '));
+  assert.ok(!runCalls.some((c) => /agent env (get|set)/.test(c)));
+  assert.ok(!runCalls.some((c) => /workspace mcp (add|update)/.test(c)));
+  assert.ok(!runCalls.some((c) => /agent mcp (add|enable)/.test(c)));
+  for (const call of fake.state.calls.slice(callsBeforeRun)) {
+    assert.ok(!call.some((arg) => String(arg).includes(KEY)), 'key leaked into CLI args');
+  }
+  assert.ok(!run.output.includes(KEY), 'key leaked into output');
+  for (const write of fake.state.envCreates) assert.equal(fs.existsSync(write.filePath), false);
+  for (const write of fake.state.mcpCreateFiles) assert.equal(fs.existsSync(write.filePath), false);
+
+  const beforeSecond = fake.state.mutations.length;
+  const second = runWith(fake, ['--apply', '--agent-provision', ...BASE_ARGV]);
+  assert.equal(second.code, 0, second.output);
+  assert.deepEqual(fake.state.mutations.slice(beforeSecond), []);
+  assert.match(second.output, /\[\.\] agent ignis-lead 已是最新/);
+  assert.match(second.output, /\[\.\] squad ignis-agent-squad 已是最新/);
+  assert.match(second.output, /\[\.\] squad 成员 ignis-lead 已存在/);
+});
+
+test('--agent-provision apply without a key fails in preflight without calling agent env endpoints', () => {
+  const fake = createFakeMultica({ permissions: { workspaceMcp: false, agentEnv: false, agentCreate: true } });
+  const seed = runWith(fake, ['--apply', ...BASE_ARGV, '--skip-env']);
+  assert.equal(seed.code, 1, seed.output);
+  const before = fake.state.mutations.length;
+  const run = runWith(fake, ['--apply', '--agent-provision', ...BASE_ARGV]);
+  assert.equal(run.code, 2, run.output);
+  assert.equal(fake.state.mutations.length, before);
+  assert.ok(!fake.state.calls.some((call) => /agent env get/.test(call.join(' '))));
+  assert.match(run.output, /IGNIS_API_KEY/);
+  assert.match(run.output, /未修改工作区/);
+});
+
 test('main --help exits 0 and prints usage without touching the CLI', () => {
   const fake = createFakeMultica();
   const run = runWith(fake, ['--help']);
@@ -763,4 +971,5 @@ test('main --help exits 0 and prints usage without touching the CLI', () => {
   assert.match(run.output, /--dry-run/);
   assert.match(run.output, /--apply/);
   assert.match(run.output, /--with-autopilot/);
+  assert.match(run.output, /--agent-provision/);
 });
