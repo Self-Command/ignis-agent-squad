@@ -6,6 +6,8 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
 ### Fixed
 
 - MCP tool results keep `structuredContent` a JSON object, so strict MCP clients validate `tools/call` again: `search_simple` and `search_query` now return `{ items: [...] }` (text content mirrors the same JSON) instead of a top-level array, and other non-object results (e.g. a `vault_read` frontmatter target holding an array) omit `structuredContent` and stay in text content. Pagination remains in `_meta.pagination`; REST response shapes are unchanged.
@@ -75,4 +77,5 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 - `docs/architecture/0001-ignis-agent-squad-v1.md`, `docs/rfcs/0001-ignis-agent-squad-v1.md`, and `docs/adrs/001`–`009`: architecture design, decision record, and one-way-door ADRs.
 - `plugins/obsidian-ignis-rest-api/FORK.md`: upstream pin, the four seam changes, fork additions, upstream deviations, and sync procedure.
 
-[Unreleased]: https://github.com/Self-Command/ignis-agent-squad/commits/main
+[Unreleased]: https://github.com/Self-Command/ignis-agent-squad/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Self-Command/ignis-agent-squad/releases/tag/v1.1.0
