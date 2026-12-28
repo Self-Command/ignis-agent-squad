@@ -8,6 +8,7 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 
 ### Fixed
 
+- MCP tool results keep `structuredContent` a JSON object, so strict MCP clients validate `tools/call` again: `search_simple` and `search_query` now return `{ items: [...] }` (text content mirrors the same JSON) instead of a top-level array, and other non-object results (e.g. a `vault_read` frontmatter target holding an array) omit `structuredContent` and stay in text content. Pagination remains in `_meta.pagination`; REST response shapes are unchanged.
 - `POST /search` with the contract media type `application/vnd.olrapi.jsonlogic+json` now evaluates the real request body. Ignis's Express JSON middleware leaves `req.body` as an empty-object placeholder for vendor `+json` types, which previously made every rule return `[]`. Malformed or non-object bodies return `400 40094 INVALID_JSON` instead of a silent `[]`; the same raw-body fix covers `application/vnd.olrapi.patch-instruction+json` PATCH bodies.
 - Removing the last frontmatter tag (`tag.remove`) no longer writes unparseable YAML: empty arrays/objects are serialized inline (`tags: []`, `key: {}`) instead of `key:\n  []`. The same fix keeps `property.set` with `[]`/`{}` values readable (`yaml.js` is now the fifth upstream-file seam — see `FORK.md`).
 - REST targeted reads (`GET /vault/{path}/heading|block|frontmatter` and the `/active` alias) forward `Target-Scope` (`content` / `marker` / `markerAndContent`), matching MCP `vault_read` `scope`.

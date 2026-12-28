@@ -24,7 +24,9 @@ const TOOLS=[
  tool('command_execute','Execute an Obsidian command by ID.',schema({...vaultProp,commandId:{type:'string'}},['commandId']),{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false}),
  tool('open_file','Open a file in the Ignis Obsidian UI.',schema({...vaultProp,path:{type:'string'},newLeaf:{type:'boolean'}},['path']),{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}),
 ];
-function textResult(value){const text=typeof value==='string'?value:JSON.stringify(value,null,2);return{content:[{type:'text',text}],structuredContent:(value&&typeof value==='object')?value:undefined};}
+function isRecord(value){return value!==null&&typeof value==='object'&&!Array.isArray(value);}
+// MCP CallToolResult.structuredContent must be a JSON object, so array-shaped results are wrapped in an `items` record.
+function textResult(value){const shaped=Array.isArray(value)?{items:value}:value;const text=typeof shaped==='string'?shaped:JSON.stringify(shaped,null,2);return{content:[{type:'text',text}],structuredContent:isRecord(shaped)?shaped:undefined};}
 function strictBase64(s){if(typeof s!=='string'||s.length%4===1||!/^[A-Za-z0-9+/]*={0,2}$/.test(s))throw new Error('Invalid base64 payload.');const b=Buffer.from(s,'base64');if(b.toString('base64').replace(/=+$/,'')!==s.replace(/=+$/,''))throw new Error('Invalid base64 payload.');return b;}
 
 function errorToolResult(payload,requestId){
@@ -68,8 +70,7 @@ class McpEndpoint{
  }
  _shapeResult(opId,result,ctx){
    if(this.util.isPaginated(result)){
-     const page=this.util.pageOf?null:null;
-     return{value:result.value,meta:{...(result.pagination?{pagination:result.pagination}:{})}};
+     return{value:Array.isArray(result.value)?{items:result.value}:result.value,meta:{...(result.pagination?{pagination:result.pagination}:{})}};
    }
    if(this.util.isRaw(result))return{value:this._convertRawResult(opId,result)};
    if(!result||typeof result!=='object')return{value:result};
@@ -111,7 +112,7 @@ class McpEndpoint{
      const result=await this._callCatalogOp(op.op,a,req,requestId);
      const shaped=this._shapeResult(op.op,result,{requestId});
      const meta={requestId,...(shaped.meta||{})};
-     if(shaped.value&&typeof shaped.value==='object'){return{content:[{type:'text',text:JSON.stringify(shaped.value,null,2)}],structuredContent:shaped.value,_meta:meta};}
+     if(isRecord(shaped.value)){return{content:[{type:'text',text:JSON.stringify(shaped.value,null,2)}],structuredContent:shaped.value,_meta:meta};}
      return{content:[{type:'text',text:typeof shaped.value==='string'?shaped.value:JSON.stringify(shaped.value)}],_meta:meta};
    }
    // Extension tool (E3): resolve vault first, then fail-closed read-only check, audit + 15s timeout.

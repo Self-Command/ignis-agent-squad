@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makePlugin, makeTmp, makeExtensions, makeRpc, makeReq, makeRes, withServer } = require('./helpers/harness');
+const { McpEndpoint } = require('../server-plugin/lib/mcp');
 
 // Strict client check: additionalProperties:false rejects any undeclared argument.
 function schemaProblems(schema, args) {
@@ -191,12 +192,12 @@ test('MCP upstream tools: declared §6 parameters pass strict schema validation 
   assert.deepEqual(page.result._meta.pagination, { total: 2, limit: 1, offset: 1, hasMore: false });
 
   const simple = await call('search_simple', { query: 'needle', pathPrefix: 'notes', limit: 1, offset: 0 });
-  assert.equal(simple.result.structuredContent.length, 1);
-  assert.match(simple.result.structuredContent[0].filename, /^notes\//);
+  assert.equal(simple.result.structuredContent.items.length, 1);
+  assert.match(simple.result.structuredContent.items[0].filename, /^notes\//);
   assert.deepEqual(simple.result._meta.pagination, { total: 2, limit: 1, offset: 0, hasMore: true });
 
   const structured = await call('search_query', { query: { '===': [{ var: 'frontmatter.status' }, 'draft'] }, pathPrefix: 'notes', limit: 10, offset: 0 });
-  assert.deepEqual(structured.result.structuredContent.map((r) => r.filename), ['notes/one.md']);
+  assert.deepEqual(structured.result.structuredContent.items.map((r) => r.filename), ['notes/one.md']);
 
   const tags = await call('tag_list', { limit: 1, offset: 0 });
   assert.equal(tags.result.structuredContent.tags.length, 1);
@@ -238,4 +239,77 @@ test('MCP extension tool: passthrough via bridge, readOnly fail-closed unless re
   const roWrite = await rpcCall(ro, 'tools/call', { name: 'ext_write', arguments: {} });
   assert.equal(roWrite.result.isError, true);
   assert.equal(roWrite.result.structuredContent.errorCode, 40301);
+});
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Required-argument probe per tool; mutating probes target probe/* so the search fixture notes stay intact.
+function probeArgs(tool) {
+  const props = tool.inputSchema.properties || {};
+  const args = {};
+  for (const key of tool.inputSchema.required || []) {
+    if (key === 'query') args.query = props.query && props.query.type === 'object' ? { '==': [1, 1] } : 'needle';
+    else if (key === 'path') args.path = 'probe/target.md';
+    else if (key === 'destination') args.destination = 'probe/destination.md';
+    else if (key === 'content') args.content = tool.name === 'vault_write_binary' ? 'AQID' : '# Probe\n';
+    else if (key === 'tags') args.tags = ['probe'];
+    else if (key === 'types' || key === 'settings' || key === 'config') args[key] = {};
+    else if (key === 'value') args.value = 'probe';
+    else if (key === 'id') args.id = 'local-rest-api';
+    else if (key === 'file' || key === 'target') args[key] = 'appearance.json';
+    else if (key === 'backupId') args.backupId = 'missing';
+    else if (key === 'confirm') args.confirm = 'probe/target.md';
+    else if (key === 'trashPath') args.trashPath = '.trash/missing.md';
+    else if (key === 'commandId') args.commandId = 'editor:toggle-bold';
+    else if (key === 'mode') args.mode = 'neighbors';
+    else if (key === 'key') args.key = 'status';
+    else if (key === 'name') args.name = 'probe-vault';
+    else args[key] = 'probe';
+  }
+  return args;
+}
+
+test('MCP regression: every tool call returns structuredContent as a record (or omits it)', async () => {
+  const dir = makeTmp();
+  const plugin = makePlugin({ vaults: { vault: dir } });
+  await rpcCall(plugin, 'tools/call', { name: 'vault_write', arguments: { path: 'notes/one.md', content: '---\ntitle: One\ntags: [alpha, beta]\n---\n# One\n\nneedle one\n' } });
+  await rpcCall(plugin, 'tools/call', { name: 'vault_write', arguments: { path: 'notes/two.md', content: '---\ntitle: Two\ntags: [beta]\n---\n# Two\n\nneedle two\n' } });
+  const list = await rpcCall(plugin, 'tools/list', {});
+  assert.equal(list.result.tools.length, 79);
+  for (const tool of list.result.tools) {
+    const out = await rpcCall(plugin, 'tools/call', { name: tool.name, arguments: probeArgs(tool) });
+    const result = out.result;
+    assert.ok(result && typeof result === 'object', `${tool.name}: missing result`);
+    if (result.structuredContent !== undefined) {
+      assert.ok(isRecord(result.structuredContent), `${tool.name}: structuredContent must be a record, got ${Array.isArray(result.structuredContent) ? 'array' : typeof result.structuredContent}`);
+    }
+  }
+  // Array-shaped search results are wrapped as { items } (text content mirrors structuredContent); pagination stays in _meta.
+  const simple = await rpcCall(plugin, 'tools/call', { name: 'search_simple', arguments: { query: 'needle' } });
+  assert.ok(Array.isArray(simple.result.structuredContent.items));
+  assert.equal(simple.result.structuredContent.items.length, 2);
+  assert.deepEqual(JSON.parse(simple.result.content[0].text).items, simple.result.structuredContent.items);
+  const structured = await rpcCall(plugin, 'tools/call', { name: 'search_query', arguments: { query: { '===': [{ var: 'frontmatter.title' }, 'One'] } } });
+  assert.deepEqual(structured.result.structuredContent.items.map((r) => r.filename), ['notes/one.md']);
+  assert.deepEqual(structured.result._meta.pagination, { total: 1, limit: 200, offset: 0, hasMore: false });
+  // A frontmatter target whose value is an array must not leak an array into structuredContent.
+  const fm = await rpcCall(plugin, 'tools/call', { name: 'vault_read', arguments: { path: 'notes/one.md', targetType: 'frontmatter', target: 'tags' } });
+  assert.equal(fm.result.isError, undefined);
+  assert.ok(fm.result.structuredContent === undefined || isRecord(fm.result.structuredContent), 'vault_read frontmatter array structuredContent must be a record or absent');
+});
+
+test('MCP legacy endpoint (no catalog plugin) wraps array results in an items record', async () => {
+  const service = { simpleSearch: async () => [], structuredSearch: async () => [] };
+  const ep = new McpEndpoint(service, () => 'vault', '1.1.0', { listTools: () => [], callTool: async () => null }, () => 'openapi: 3.1.0\n');
+  const res = makeRes();
+  const req = makeReq({ method: 'POST', url: '/mcp/', headers: { 'Content-Type': 'application/json' } });
+  const simple = await ep.rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_simple', arguments: { query: 'x' } } }, req, res);
+  assert.equal(simple.result.isError, undefined);
+  assert.deepEqual(simple.result.structuredContent, { items: [] });
+  assert.deepEqual(JSON.parse(simple.result.content[0].text), { items: [] });
+  const structured = await ep.rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_query', arguments: { query: { '==': [1, 1] } } } }, req, res);
+  assert.equal(structured.result.isError, undefined);
+  assert.deepEqual(structured.result.structuredContent, { items: [] });
 });

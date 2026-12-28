@@ -83,7 +83,7 @@ Owner: @valve · Date: 2026-12-27
 ### 1.7 分页与上限
 
 - **新列表 op**：`limit`（默认 100，最大 500，除非该 op 另有约定）+ `offset`（默认 0）；响应体 `{ items, total, limit, offset, hasMore }`，按稳定排序键升序（各 op 注明）。所有新列表 op 使用同一形状：`items`（不使用 `entries`/`results`）与 `{ total, limit, offset, hasMore }`。`limit > max` → `40091 VALIDATION_FAILED`（`details.field: "limit"`），不静默截断请求值。
-- **保留上游形状的分页端点**（`GET /vault/{path}` 目录、`POST /search/simple/`、`POST /search`、`GET /tags/`、`GET /commands/`）：响应体形状**不变**（上游兼容）；分页元数据走 REST 头（§1.6）与 MCP `result._meta.pagination = { total, limit, offset, hasMore }`。
+- **保留上游形状的分页端点**（`GET /vault/{path}` 目录、`POST /search/simple/`、`POST /search`、`GET /tags/`、`GET /commands/`）：响应体形状**不变**（上游兼容）；分页元数据走 REST 头（§1.6）与 MCP `result._meta.pagination = { total, limit, offset, hasMore }`。MCP `structuredContent` 必须是 JSON 对象（record）：其中 `search.simple` / `search.structured` 的数组结果在 MCP 包装为 `{ items: [...] }`（`content[0].text` 为同一 JSON），REST 响应保持上游数组。
 - **为什么 offset 而非 cursor**：vault 内文件/标签/命令列表规模小（单用户自托管，PRD §2 无用量数据），上游客户端已按数组/对象消费；offset 可预测且无需服务端状态。稳定排序键保证同一次遍历不重复（并发变更下允许少量位移，标注为已知取舍）。此为契约决策 D-C3，评审可改。
 - **导出**（zip、`tag.export`、`trash.export`）：REST 流式或单次整体返回，**不分页**；MCP 返回受 1 MiB 二进制上限（zip）或 10,000 条上限约束，超限 → `41310 PAYLOAD_TOO_LARGE` + `hint` 改走 REST。
 - **MCP 二进制**：沿用 `MAX_BINARY = 1 MiB`；超限 → `41310` + `hint` 指向 REST 路径。
@@ -512,7 +512,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 
 ## 6. 按对象契约细节
 
-参数记号：`name: type` 必填；`name?: type` 可选；`string(enum a|b)`；`int(min..max)`；`string[]`。每个 op 的返回值即 MCP `structuredContent`（除非注明）；REST 与 MCP 语义完全相同。
+参数记号：`name: type` 必填；`name?: type` 可选；`string(enum a|b)`；`int(min..max)`；`string[]`。每个 op 的返回值即 MCP `structuredContent`（除非注明）；REST 与 MCP 语义完全相同。MCP `structuredContent` 必须是 JSON 对象（record）：顶层数组的结果（`search_simple`、`search_query`）包装为 `{ items: [...] }`，`content[0].text` 与 `structuredContent` 同构；其它非对象值（如 `vault_read` 的 frontmatter 目标值为数组或标量）只出现在 `content[0].text`，不设 `structuredContent`。REST 响应形状不受影响。
 
 ### 6.1 O1 Vault
 
@@ -583,7 +583,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 **`search.simple`**（O3-Q、O2-Q）——上游 `POST /search/simple/`
 - REST `POST /search/simple/?query=<str>&contextLength=<num>&pathPrefix=<rel>&limit=&offset=`（`query` 必填且唯一）；MCP `search_simple { vault?, query: string, contextLength?: number(≥0, 默认 100, 最大 1000), pathPrefix?: string, limit?: int(1..1000, 默认 200), offset?: int(≥0) }`。
 - `pathPrefix`：规范化后作为目录前缀过滤（尾 `/` 有/无结果一致；`a` 不匹配 `ab/`）。
-- 返回上游数组：`[{ filename, score, matches: [{ match: { start, end, source: "filename"|"content" }, context }] }]`，按 `score` 降序。分页元数据走头/`_meta.pagination`。
+- REST 返回上游数组：`[{ filename, score, matches: [{ match: { start, end, source: "filename"|"content" }, context }] }]`，按 `score` 降序；MCP `structuredContent` 包装为 `{ items: [...] }`（`content[0].text` 为同一 JSON），分页元数据走头/`_meta.pagination`。
 - 错误：`40090`、`40021`、`40302`、`40091`（离线自动回退服务端，不返回桥错误）。
 
 **`folder.create`**（O2-W）
@@ -684,7 +684,7 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 **`search.structured`**（O3-Q、O5-Q、O6-Q、O7-Q）——上游 `POST /search`
 - REST `POST /search?pathPrefix=&limit=&offset=`，`Content-Type` 为 `application/vnd.olrapi.jsonlogic+json` 或 `application/json`；MCP `search_query { vault?, query: object, pathPrefix?: string, limit?: int(1..1000, 默认 200), offset?: int(≥0) }`。
 - 上下文对象：`{ path, tags, frontmatter, stat, content?, links, backlinks, unresolvedLinks }`（`content` 仅在查询串包含 `"content"` 时加载，上游行为）。可查：`frontmatter.<key>`（O5-Q）、`tags`（O6-Q）、`links`/`backlinks`（O7-Q）、`path` 等。
-- 返回上游数组 `[{ filename, result }]`，按 `filename` 升序；分页元数据走头/`_meta.pagination`。
+- REST 返回上游数组 `[{ filename, result }]`，按 `filename` 升序；MCP `structuredContent` 包装为 `{ items: [...] }`（`content[0].text` 为同一 JSON），分页元数据走头/`_meta.pagination`。
 - 请求体必须是 JSON 对象；JSON 解析失败或非对象（数组、标量、空体）→ `400` `40094 INVALID_JSON`，不得静默返回 `[]`。
 - 错误：`40070`、`40012`、`40015`、`40021`、`40302`、`40091`、`40094`。
 
