@@ -14,6 +14,8 @@ skill 包在仓库根的 `skills/` 目录（`skills/README.md`）。
 
 ## 安装顺序
 
+> 推荐用一条命令完成第 2–5 步（以及可选的 E6）：`node scripts/multica/provision-ignis-squad.mjs --apply --runtime-id <id> --ignis-url <origin> --ignis-key-file <0600 文件> --with-autopilot`。参数、权限与排障见 `squad/README.md`（脚本用法在前，手工步骤保留为排障）。
+
 1. **Ignis 侧**：插件已安装并对目标 vault 启用；容器环境变量 `IGNIS_LOCAL_REST_API_KEY` 已设为随机长密钥（Operator 操作，不入库、不粘贴到评论）。
 2. **导入 skill**：按 `skills/README.md` 导入 `ignis-operations`、`ignis-vault-init`、`ignis-vault-audit`。
 3. **配置 E5**：按 `e5-mcp/README.md` 添加 workspace MCP 服务器 `ignis`。
