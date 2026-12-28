@@ -54,6 +54,13 @@ Entries are derived from [Conventional Commits](https://www.conventionalcommits.
 - Structured patch and document-map support via the preserved upstream routes, plus `ifMatch` on `property.set`, `property.add`, and `property.delete`.
 - New response headers: `X-Request-Id`, `X-Needs-Reload`, `X-Links-Rewritten`, `X-Link-Warnings`, `X-Awaiting-User-Interaction`, and pagination headers.
 
+### Fixed
+
+- Browser companion `dataview.query`: unwrap the Dataview 0.5.x `api.query()` Result wrapper `{ successful, value }` (a failed Result now maps to `40091` / `INVALID_DQL` instead of silently returning an empty result).
+- Browser companion `bases.query`: Obsidian 1.15.x core Bases exposes no public `api.query()`; when that method is absent the companion now invokes the plugin's registered `base:query` CLI handler through `window.handleCli` and maps its JSON rows to `{ columns, rows, total }`, so `POST /base/query` and `GET /base/export` return real view rows instead of `503` / `50303`. Real-runtime behaviour pinned by `tests-v1/companion-adapters.test.js`.
+- `vault.rename` now migrates the plugin's `enabledVaults` list across a rename (disable the old id before Ignis moves the directory, enable the new id after, roll the old id back if the rename fails; `defaultVault` follows the rename). Previously the renamed vault stayed unreadable (`40401 not enabled`) until `server.plugins.enable?vault=<new>` or a restart, because Ignis `/api/vault/rename` only moves the directory.
+- `vault.delete` now removes the vault from `enabledVaults` before Ignis removes the directory (and re-enables it if the remove fails; clears `defaultVault` when it named the deleted vault). Previously the deleted vault stayed in `GET /vaults` until a plugin restart. Pinned by `tests-v1/vault-lifecycle-enabled.test.js`.
+
 ### Documentation
 
 - `README.md`: install the plugin into Ignis, configure the Multica workspace MCP server and agent key, first-write quickstart, configuration reference, security defaults and command allowlist, operation cheatsheet, online/offline matrix, troubleshooting, and development commands.

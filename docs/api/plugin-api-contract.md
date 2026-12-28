@@ -542,12 +542,14 @@ backups/config/<fileName>/<backupId>.json         .obsidian 其余白名单配�
 
 **`vault.rename`**（O1-M）
 - REST `POST /vaults/{vault}/rename`，body `{ name: string }`；MCP `vault_rename { vault?: string, name: string }`。
+- 重命名迁移本插件的 `enabledVaults`：先经 Ignis 回环禁用旧名（目录尚在）→ `/api/vault/rename` → 启用新名；Ignis 重命名失败时回滚重新启用旧名。`config.defaultVault` 为旧名时同步改为新名。重命名后旧的浏览器标签页需重新加载才能恢复 companion。
 - 返回 `200 { ok: true, id: <newName>, path, renamed: boolean }`；同名 no-op `renamed:false`。
 - 错误：`40096`、`40401`、`40922`（新名冲突）、`40301`、`40306`、`50302`、`50402`。
 
 **`vault.delete`**（O1-D）
 - REST `DELETE /vaults/{vault}?confirm=<vault>`；MCP `vault_remove { vault?: string, confirm: string }`。
 - 门：`allowVaultDelete=false` → `40303`；`confirm` 缺失 → `40092`；不等 → `40093`。不可恢复，审计 `confirmUsed:true`。
+- 删除前先经 Ignis 回环禁用该 vault 以移出 `enabledVaults`（`/api/vault/remove` 不清理插件启用列表）；禁用失败则中止且不删除。若 `/api/vault/remove` 失败则回滚重新启用；`config.defaultVault` 为该 vault 时置 `null`。删除最后一个已启用 vault 后插件随 Ignis 卸载（后续对任意 vault 重新 `server.plugins.enable` 即可加载）。
 - 返回 `200 { ok: true }`。错误：`40301`、`40303`、`40092`、`40093`、`40401`、`40306`、`50302`、`50402`。
 
 **`vault.refresh`**（O1-X）

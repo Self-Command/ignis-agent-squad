@@ -64,6 +64,7 @@ attribution files. Upstream `tests/markdown.test.js` still passes unchanged.
 11. **`commandAllowlist`** (default `[]`, fail-closed) — not listed in DEV-149 D9; see contract §3.7 and the README (DEV-156) for enabling.
 12. **Auth comparison** uses `crypto.timingSafeEqual` (behaviour equivalent for correct keys).
 13. **Error bodies** add `details`, `hint`, `requestId` and the `X-Request-Id` response header (additive to `{message, errorCode}`).
+14. **Vault lifecycle vs. `enabledVaults`**: Ignis `/api/vault/rename` and `/api/vault/remove` only touch the vault directory and do not update `plugin-config.json` (and Ignis' `/api/plugins/:id/disable` rejects ids whose directory is already gone). The catalog handlers therefore disable the old id through the loopback admin API before the rename/remove, enable the new id after a rename (rolling the old id back if the Ignis call fails), update/clear `config.defaultVault` in memory when it named the old vault, and tolerate Ignis unloading the plugin mid-request when the last enabled vault is renamed (re-registered by the follow-up enable). Pinned by `tests-v1/vault-lifecycle-enabled.test.js`.
 
 ## Companion / inferred behaviour
 
@@ -73,9 +74,19 @@ browser-side methods (`bases.query`, `plugins.list/enable/disable`, command
 interaction capture, folder move/copy, adapter host) are written against the
 Obsidian plugin API surface and are **inferred** (see contract §12 "未验证/推断标注");
 they are exercised through the mocked bridge RPC in `tests-v1/` and must be
-verified against a real Ignis/Obsidian tab in DEV-153. `bases.query` in particular
-depends on the Obsidian Bases runtime exposing a callable `query(file, view, opts)`;
-when unavailable it returns `[PLUGIN_NOT_ENABLED]` → `50303`.
+verified against a real Ignis/Obsidian tab in DEV-153.
+
+Runtime-shape notes (verified against Obsidian 1.15.1 / Dataview 0.5.x in DEV-161):
+
+- `dataview.query` unwraps Dataview 0.5.x's `api.query()` Result wrapper
+  `{ successful, value }`; a failed Result returns `INVALID_DQL` (`40091`).
+- Obsidian 1.15.1's core Bases plugin exposes no public `api.query(file, view, opts)`.
+  `bases.query` uses `api.query` when a runtime provides it; otherwise it invokes
+  the core plugin's registered `base:query` CLI handler via
+  `window.handleCli(['base:query', 'path=…', 'view=…', 'format=json'])` and maps the
+  returned row objects to `{ columns, rows, total }` (rows are keyed by the view's
+  display column names). When neither surface exists it returns
+  `[PLUGIN_NOT_ENABLED]` → `50303`. Pinned by `tests-v1/companion-adapters.test.js`.
 
 ## Upstream test note (AC-G5)
 
